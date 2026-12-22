@@ -233,11 +233,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -381,7 +381,7 @@ namespace Arkadia.Downloader
             using (timeout.Token.Register(() => web.CancelAsync()))
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
                 web.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
                 try
                 {
@@ -418,7 +418,7 @@ namespace Arkadia.Downloader
                 using (WebClient web = new WebClient())
                 using (token.Register(() => web.CancelAsync()))
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
                     string expected = expectedHash;
                     if (expected == null)
                     {
@@ -429,7 +429,7 @@ namespace Arkadia.Downloader
                     }
                     else if (!Regex.IsMatch(expected, @"\A[0-9a-fA-F]{64}\z"))
                         throw new InvalidDataException("Invalid published SHA-256 checksum.");
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
                     };
@@ -603,9 +603,11 @@ namespace Arkadia.Downloader
         public static string NvencProbeArguments()
         {
             // Listing FFmpeg encoders is insufficient: a real encode verifies the driver and device.
+            // Use ordinary Full HD dimensions: small synthetic frames can be rejected by NVENC
+            // even when the driver/device can encode normal videos, yielding a false negative.
             List<string> args = new List<string> {
                 "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                "color=c=black:s=128x128:r=30", "-frames:v", "2", "-an"
+                "color=c=black:s=1920x1080:r=30", "-frames:v", "2", "-an"
             };
             args.AddRange(NvencVideoOptions());
             args.AddRange(new[] { "-f", "null", "-" });
@@ -683,7 +685,7 @@ namespace Arkadia.Downloader
         private static async Task<bool> TestNvencAsync(string ffmpeg, string staging,
             IProgress<string> reporter, CancellationToken token)
         {
-            reporter.Report(PostPrefix + "Checking NVIDIA NVENC hardware support…");
+            reporter.Report(PostPrefix + "Checking NVIDIA NVENC hardware support (1080p test)…");
             using (CancellationTokenSource probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 probeTimeout.CancelAfter(TimeSpan.FromSeconds(15));

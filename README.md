@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.1**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.2**.
 
 ## Getting started
 
@@ -59,7 +59,7 @@ The native .NET Framework build uses Windows' built-in C# compiler. Tests cover 
 
 ### Automatic GPU acceleration
 
-When a source video needs re-encoding, Arkadia performs a tiny real H.264 NVENC encode to check whether the installed NVIDIA GPU and driver support the bundled FFmpeg encoder. If successful, Arkadia encodes the video using NVENC high-quality mode (P6, VBR CQ 18, no fixed target bitrate) while keeping the existing AAC audio compatibility and output verification. If the test, actual GPU encoding, or GPU output verification fails, Arkadia automatically retries with the CPU x264 encoder from the original downloaded source, without downloading the video again. Already-compatible video is still copied without re-encoding. Decoding and HDR filters remain on CPU. No drivers, CUDA SDK or other additional GPU dependencies are installed by the app; a working NVIDIA driver is required for NVENC. Actual speed, size and visual quality vary by GPU and source; NVENC CQ and x264 CRF are not directly equivalent.
+When a source video needs re-encoding, Arkadia performs a real two-frame 1920×1080 H.264 NVENC encode (avoiding false-negative minimum-frame-size restrictions) to check whether the installed NVIDIA GPU and driver support the bundled FFmpeg encoder. If successful, Arkadia encodes the video using NVENC high-quality mode (P6, VBR CQ 18, no fixed target bitrate) while keeping the existing AAC audio compatibility and output verification. If the test, actual GPU encoding, or GPU output verification fails, Arkadia automatically retries with the CPU x264 encoder from the original downloaded source, without downloading the video again. Already-compatible video is still copied without re-encoding. Decoding and HDR filters remain on CPU. No drivers, CUDA SDK or other additional GPU dependencies are installed by the app; a working NVIDIA driver is required for NVENC. Actual speed, size and visual quality vary by GPU and source; NVENC CQ and x264 CRF are not directly equivalent.
 
 ### Deno installation regression test
 

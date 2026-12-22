@@ -254,8 +254,9 @@ internal class CoreTests
             Assert(nvencArgs.Contains("h264_nvenc") && nvencArgs.Contains("\"-preset\" \"p6\"") &&
                 nvencArgs.Contains("\"-cq\" \"18\"") && nvencArgs.Contains("aac_low") &&
                 !nvencArgs.Contains("libx264"), "NVENC high-quality H.264/AAC arguments");
-            Assert(Engine.NvencProbeArguments().Contains("h264_nvenc") && Engine.NvencProbeArguments().Contains("lavfi"),
-                "Hardware probe performs an actual encode");
+            Assert(Engine.NvencProbeArguments().Contains("h264_nvenc") && Engine.NvencProbeArguments().Contains("lavfi") &&
+                Engine.NvencProbeArguments().Contains("1920x1080") && !Engine.NvencProbeArguments().Contains("128x128"),
+                "Hardware probe performs a real encode at compatible Full HD dimensions");
             Assert(!Engine.MP4Arguments("source.mp4", "target.tmp", compatible, true).Contains("h264_nvenc"),
                 "GPU mode never re-encodes an already-compatible video");
             string fakeTools = Path.Combine(folder, "tools");

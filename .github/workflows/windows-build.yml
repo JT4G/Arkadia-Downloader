@@ -16,6 +16,6 @@ jobs:
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
-          name: Arkadia-Downloader-v0.3.1-windows-x64
+          name: Arkadia-Downloader-v0.3.2-windows-x64
           path: dist/Arkadia Downloader.exe
           if-no-files-found: error

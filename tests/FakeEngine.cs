@@ -33,6 +33,11 @@ internal static class FakeEngine
             if (Array.IndexOf(args, "lavfi") >= 0)
             {
                 if (!gpu) return 3;
+                if (Array.IndexOf(args, "color=c=black:s=1920x1080:r=30") < 0)
+                {
+                    Console.Error.WriteLine("Fixture: Frame Dimension less than the minimum supported value.");
+                    return 8;
+                }
                 if (mode == "probe-fail") { Console.Error.WriteLine("Fixture: NVIDIA driver unavailable"); return 4; }
                 if (mode == "cancel-probe") { Thread.Sleep(30000); return 5; }
                 return 0;
