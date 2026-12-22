@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -21,8 +23,53 @@ internal class CoreTests
 
     public static int Main(string[] args)
     {
-        try { Run(args[0]).GetAwaiter().GetResult(); Console.WriteLine("All core tests passed."); return 0; }
+        try
+        {
+            Run(args[0]).GetAwaiter().GetResult();
+            Console.WriteLine("All core tests passed.");
+            if (args.Length > 1 && args[1] == "--deno-install") TestDenoInstall().GetAwaiter().GetResult();
+            return 0;
+        }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private sealed class ConsoleStatus : IProgress<string>
+    {
+        public void Report(string message)
+        {
+            if (!message.StartsWith("Downloading Deno", StringComparison.Ordinal))
+                Console.WriteLine(message);
+        }
+    }
+
+    private static async Task TestDenoInstall()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "Arkadia real Deno test " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using (CancellationTokenSource timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4)))
+                await Engine.EnsureDenoAsync(folder, new ConsoleStatus(), timeout.Token);
+            Assert(Engine.HasDeno(folder), "Verified Deno executable installed");
+            string deno = Path.Combine(folder, "deno.exe");
+            using (Process process = Process.Start(new ProcessStartInfo {
+                FileName = deno, Arguments = "--version", UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            }))
+            {
+                Assert(process != null, "Deno process launched");
+                if (!process.WaitForExit(15000))
+                {
+                    process.Kill();
+                    throw new Exception("Deno --version timed out.");
+                }
+                string version = process.StandardOutput.ReadToEnd();
+                Assert(process.ExitCode == 0 && version.StartsWith("deno ", StringComparison.OrdinalIgnoreCase),
+                    "Installed Deno executes successfully: " + process.StandardError.ReadToEnd());
+                Console.WriteLine("Official Deno archive verified and installed: " + version.Split('\n')[0].Trim());
+            }
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     private static async Task Run(string fake)
@@ -50,9 +97,27 @@ internal class CoreTests
         string sha = new string('a', 64);
         Assert(Engine.ExpectedHash(sha + " *yt-dlp.exe\n") == sha, "SHA checksum parser");
         Assert(Engine.SingleChecksum(sha + "  deno.zip\n") == sha && Engine.SingleChecksum(sha + "\r\n") == sha, "Helper SHA checksum parser");
-        bool malformed = false;
-        try { Engine.SingleChecksum("not a checksum"); } catch (InvalidDataException) { malformed = true; }
-        Assert(malformed, "Reject malformed checksum");
+        // Reproduce the exact PowerShell Get-FileHash format used by Deno Windows releases.
+        string denoChecksum = "Algorithm : SHA256\r\nHash      : " + sha.ToUpperInvariant() + "\r\nPath      : C:\\a\\deno\\target\\release\\deno-x86_64-pc-windows-msvc.zip\r\n";
+        Assert(Engine.SingleChecksum(denoChecksum) == sha, "Deno labelled PowerShell checksum");
+        string table = "Algorithm       Hash         Path\r\n---------       ----         ----\r\nSHA256          " + sha.ToUpperInvariant() + "   C:\\release\\deno.zip\r\n";
+        Assert(Engine.SingleChecksum(table) == sha, "PowerShell table checksum");
+        Assert(Engine.SingleChecksum("\uFEFF" + denoChecksum) == sha, "Checksum containing UTF-8 BOM marker");
+        foreach (Encoding encoding in new[] { new UTF8Encoding(true), Encoding.Unicode, Encoding.BigEndianUnicode })
+        {
+            List<byte> bytes = new List<byte>(encoding.GetPreamble());
+            bytes.AddRange(encoding.GetBytes(denoChecksum));
+            Assert(Engine.SingleChecksum(Engine.DecodeChecksum(bytes.ToArray())) == sha, "Decode Windows checksum " + encoding.WebName);
+        }
+        foreach (string invalidChecksum in new[] { "not a checksum", sha.Substring(1),
+            denoChecksum.Replace("SHA256", "SHA1"), denoChecksum.Replace(sha.ToUpperInvariant(), new string('g', 64)),
+            denoChecksum + "Hash : " + new string('b', 64), table + "SHA256 " + sha + " other.zip",
+            "<html>Server error</html>" })
+        {
+            bool malformed = false;
+            try { Engine.SingleChecksum(invalidChecksum); } catch (InvalidDataException) { malformed = true; }
+            Assert(malformed, "Reject malformed or ambiguous checksum: " + invalidChecksum);
+        }
         Assert(Engine.Quote("C:\\hello world\\") == "\"C:\\hello world\\\\\"", "Windows trailing slash quoting");
         string folder = Path.Combine(Path.GetTempPath(), "Arkadia test " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);

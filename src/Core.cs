@@ -230,11 +230,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -250,11 +250,46 @@ namespace Arkadia.Downloader
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
+        public static string DecodeChecksum(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0 || bytes.Length > 64 * 1024)
+                throw new InvalidDataException("Invalid published SHA-256 checksum file.");
+            // Windows PowerShell can emit UTF-16 or a UTF-8 BOM; honor the encoding marker.
+            using (MemoryStream stream = new MemoryStream(bytes))
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
+                return reader.ReadToEnd();
+        }
+
         public static string SingleChecksum(string checksums)
         {
-            Match match = Regex.Match(checksums.Trim(), @"^([0-9a-fA-F]{64})(?:\s+[^\r\n]+)?$");
-            if (!match.Success) throw new InvalidDataException("Invalid published SHA-256 checksum.");
-            return match.Groups[1].Value.ToLowerInvariant();
+            if (String.IsNullOrWhiteSpace(checksums))
+                throw new InvalidDataException("Invalid published SHA-256 checksum.");
+            string value = checksums.Trim().TrimStart('\uFEFF').Trim().Replace("\r\n", "\n").Replace('\r', '\n');
+
+            // GNU sha256sum format, with optional filename, or a bare hexadecimal digest.
+            Match match = Regex.Match(value, @"\A([0-9a-fA-F]{64})(?:[ \t]+[^\n]+)?\z");
+            if (match.Success) return match.Groups[1].Value.ToLowerInvariant();
+
+            // Deno's Windows releases use PowerShell Get-FileHash's labelled output:
+            // Algorithm : SHA256
+            // Hash      : <64 uppercase hex characters>
+            // Path      : <release archive path>
+            MatchCollection algorithms = Regex.Matches(value, @"^[ \t]*Algorithm[ \t]*:[ \t]*([^\n]*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            MatchCollection hashes = Regex.Matches(value, @"^[ \t]*Hash[ \t]*:[ \t]*([^\n]*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            if (algorithms.Count == 1 && hashes.Count == 1 &&
+                String.Equals(algorithms[0].Groups[1].Value.Trim(), "SHA256", StringComparison.OrdinalIgnoreCase))
+            {
+                string hash = hashes[0].Groups[1].Value.Trim();
+                if (Regex.IsMatch(hash, @"\A[0-9a-fA-F]{64}\z")) return hash.ToLowerInvariant();
+            }
+
+            // Also support Get-FileHash's normal tabular output, with exactly one SHA256 row.
+            match = Regex.Match(value,
+                @"\AAlgorithm[ \t]+Hash[ \t]+Path[ \t]*\n[ \t]*-+[ \t]+-+[ \t]+-+[ \t]*\n[ \t]*SHA256[ \t]+([0-9a-fA-F]{64})(?:[ \t]+[^\n]+)?\z",
+                RegexOptions.IgnoreCase);
+            if (match.Success) return match.Groups[1].Value.ToLowerInvariant();
+
+            throw new InvalidDataException("Invalid published SHA-256 checksum.");
         }
 
         // Extract only the specific executable(s), rather than any archive-controlled paths.
@@ -300,12 +335,12 @@ namespace Arkadia.Downloader
                 using (WebClient web = new WebClient())
                 using (token.Register(() => web.CancelAsync()))
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
                     status.Report("Getting " + label + " checksum…");
-                    string checksum = await web.DownloadStringTaskAsync(new Uri(checksumUrl));
+                    byte[] checksumBytes = await web.DownloadDataTaskAsync(new Uri(checksumUrl));
                     token.ThrowIfCancellationRequested();
-                    string expected = SingleChecksum(checksum);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    string expected = SingleChecksum(DecodeChecksum(checksumBytes));
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
                     };

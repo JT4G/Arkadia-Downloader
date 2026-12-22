@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test, [switch]$Launch)
+param([switch]$Test, [switch]$Launch, [switch]$TestDenoInstall)
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Build.ps1 requires Windows with .NET Framework 4.8.' }
@@ -36,14 +36,15 @@ Invoke-Compiler $AppArgs
 
 Write-Host "Built: $Exe" -ForegroundColor Green
 
-if ($Test) {
+if ($Test -or $TestDenoInstall) {
     $TestDir = Join-Path $Dist 'test'
     New-Item -ItemType Directory -Path $TestDir -Force | Out-Null
     $Fake = Join-Path $TestDir 'FakeEngine.exe'
     $Tests = Join-Path $TestDir 'CoreTests.exe'
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Fake", (Join-Path $Root 'tests\FakeEngine.cs')))
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests") + @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
-    & $Tests $Fake
+    if ($TestDenoInstall) { & $Tests $Fake --deno-install }
+    else { & $Tests $Fake }
     if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
     $Smoke = Start-Process -FilePath $Exe -ArgumentList '--smoke-test' -Wait -PassThru
     if ($Smoke.ExitCode -ne 0) {

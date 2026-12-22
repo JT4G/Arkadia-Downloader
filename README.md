@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.2.0**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.2.1**.
 
 ## Getting started
 
@@ -56,3 +56,7 @@ pwsh -NoProfile -File .\Build.ps1 -Test
 ```
 
 The native .NET Framework build uses Windows' built-in C# compiler. Tests cover three-platform URL normalization, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
+
+### Deno installation regression test
+
+Version 0.2.1 supports the Windows PowerShell `Get-FileHash` checksum format (including BOM-marked UTF-16). The official Deno ZIP must still pass a SHA-256 comparison before extraction. The optional network integration test is `pwsh -NoProfile -File .\Build.ps1 -Test -TestDenoInstall`; it installs Deno into a temporary test folder and confirms that the verified executable runs.
