@@ -74,6 +74,7 @@ internal class CoreTests
 
     private static async Task Run(string fake)
     {
+        Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", null);
         string url;
         Assert(VideoLinks.TryNormalize("https://www.tiktok.com/@test/video/100?foo=bar", out url) &&
             url == "https://www.tiktok.com/@test/video/100", "Full video normalization");
@@ -168,6 +169,14 @@ internal class CoreTests
             Engine.MediaInfo different = Engine.ParseProbe("codec_name=vp9|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709\ncodec_name=opus|codec_type=audio|channels=2");
             string convertArgs = Engine.MP4Arguments("source.webm", "target.tmp", different);
             Assert(convertArgs.Contains("libx264") && convertArgs.Contains("aac_low") && convertArgs.Contains("+faststart"), "Convert incompatible VP9/Opus to H.264/AAC");
+            string nvencArgs = Engine.MP4Arguments("source.webm", "target.tmp", different, true);
+            Assert(nvencArgs.Contains("h264_nvenc") && nvencArgs.Contains("\"-preset\" \"p6\"") &&
+                nvencArgs.Contains("\"-cq\" \"18\"") && nvencArgs.Contains("aac_low") &&
+                !nvencArgs.Contains("libx264"), "NVENC high-quality H.264/AAC arguments");
+            Assert(Engine.NvencProbeArguments().Contains("h264_nvenc") && Engine.NvencProbeArguments().Contains("lavfi"),
+                "Hardware probe performs an actual encode");
+            Assert(!Engine.MP4Arguments("source.mp4", "target.tmp", compatible, true).Contains("h264_nvenc"),
+                "GPU mode never re-encodes an already-compatible video");
             string fakeTools = Path.Combine(folder, "tools");
             Directory.CreateDirectory(fakeTools);
             foreach (string name in new[] { "yt-dlp.exe", "ffprobe.exe", "ffmpeg.exe" }) File.Copy(fake, Path.Combine(fakeTools, name));
@@ -176,6 +185,52 @@ internal class CoreTests
             Assert(final.Success && File.Exists(final.FilePath) && Path.GetExtension(final.FilePath) == ".mp4", "Publish verified MP4");
             DownloadResult second = await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt, folder, sink, CancellationToken.None);
             Assert(second.Success && final.FilePath != second.FilePath && File.Exists(final.FilePath), "Existing videos are never overwritten");
+            Assert(File.ReadAllBytes(final.FilePath)[0] == 4 && !sink.Lines.Exists(v => v.Contains("Checking NVIDIA NVENC")),
+                "Compatible source is remuxed without probing NVENC");
+            try
+            {
+                foreach (string mode in new[] { "success", "probe-fail", "encode-fail", "verify-fail" })
+                {
+                    Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", mode);
+                    Sink testSink = new Sink();
+                    DownloadResult result = await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt,
+                        folder, testSink, CancellationToken.None);
+                    Assert(result.Success && Path.GetExtension(result.FilePath) == ".mp4", "Verified MP4 for NVENC scenario: " + mode);
+                    byte encoder = File.ReadAllBytes(result.FilePath)[0];
+                    Assert(encoder == (mode == "success" ? 11 : 12), "Correct GPU / CPU selection for " + mode);
+                    Assert(testSink.Lines.Exists(v => v.Contains("Checking NVIDIA NVENC")), "Real probe used: " + mode);
+                    Assert(testSink.Lines.Exists(v => v.Contains(mode == "success" ? "NVIDIA NVENC GPU" : "CPU x264")),
+                        "Actual verified encoder reported: " + mode);
+                    if (mode == "encode-fail" || mode == "verify-fail")
+                        Assert(testSink.Lines.Exists(v => v.Contains("retrying with CPU")), "Fallback without redownload: " + mode);
+                    if (mode == "probe-fail")
+                        Assert(testSink.Lines.Exists(v => v.Contains("hardware test unavailable")), "GPU unavailable uses CPU");
+                    Assert(testSink.Lines.FindAll(v => v.StartsWith("ARK_FILE:")).Count == 1,
+                        "The video is downloaded only once in " + mode);
+                }
+                foreach (string mode in new[] { "cancel-probe", "cancel-encode" })
+                {
+                    Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", mode);
+                    Sink cancelSink = new Sink();
+                    int before = Directory.GetFiles(folder, "*.mp4").Length;
+                    using (CancellationTokenSource cancellation = new CancellationTokenSource())
+                    {
+                        // The test subprocess deliberately sleeps during its probe or encode.
+                        cancellation.CancelAfter(TimeSpan.FromSeconds(5));
+                        bool cancelled = false;
+                        try { await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt,
+                            folder, cancelSink, cancellation.Token); }
+                        catch (OperationCanceledException) { cancelled = true; }
+                        Assert(cancelled && Directory.GetFiles(folder, "*.mp4").Length == before,
+                            "GPU cancellation never publishes a partial file: " + mode);
+                        Assert(cancelSink.Lines.Exists(v => v.Contains(mode == "cancel-probe" ? "Checking NVIDIA NVENC" : "using NVIDIA NVENC (GPU)")),
+                            "Cancellation reached expected GPU stage");
+                        Assert(!cancelSink.Lines.Exists(v => v.Contains("retrying with CPU")),
+                            "Cancellation does not silently start a CPU retry");
+                    }
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", null); }
         }
         finally { Directory.Delete(folder, true); }
     }

@@ -7,17 +7,45 @@ internal static class FakeEngine
     public static int Main(string[] args)
     {
         string executable = Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location).ToLowerInvariant();
+        string mode = Environment.GetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE");
         if (executable == "ffprobe.exe")
         {
-            Console.WriteLine("codec_name=h264|profile=High|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709");
-            Console.WriteLine("codec_name=aac|profile=LC|codec_type=audio|channels=2");
+            string input = args[args.Length - 1];
+            bool verify = Path.GetFileName(input) == "arkadia-mp4-output.tmp";
+            bool invalid = verify && mode == "verify-fail" && File.ReadAllBytes(input)[0] == 11;
+            bool needsEncode = !verify && !String.IsNullOrEmpty(mode);
+            if (invalid || needsEncode)
+            {
+                Console.WriteLine("codec_name=vp9|profile=Profile 0|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709");
+                Console.WriteLine("codec_name=opus|codec_type=audio|channels=2");
+            }
+            else
+            {
+                Console.WriteLine("codec_name=h264|profile=High|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709");
+                Console.WriteLine("codec_name=aac|profile=LC|codec_type=audio|channels=2");
+            }
             Console.WriteLine("duration=1.0");
             return 0;
         }
         if (executable == "ffmpeg.exe")
         {
+            bool gpu = Array.IndexOf(args, "h264_nvenc") >= 0;
+            if (Array.IndexOf(args, "lavfi") >= 0)
+            {
+                if (!gpu) return 3;
+                if (mode == "probe-fail") { Console.Error.WriteLine("Fixture: NVIDIA driver unavailable"); return 4; }
+                if (mode == "cancel-probe") { Thread.Sleep(30000); return 5; }
+                return 0;
+            }
             if (Array.IndexOf(args, "mp4") == -1) return 3;
-            File.WriteAllBytes(args[args.Length - 1], new byte[] {4, 5, 6});
+            bool cpu = Array.IndexOf(args, "libx264") >= 0;
+            File.WriteAllBytes(args[args.Length - 1], new byte[] { (byte)(gpu ? 11 : cpu ? 12 : 4), 5, 6 });
+            if (gpu && mode == "encode-fail")
+            {
+                Console.Error.WriteLine("Fixture: GPU cannot encode this source");
+                return 4;
+            }
+            if (gpu && mode == "cancel-encode") { Thread.Sleep(30000); return 5; }
             Console.WriteLine("out_time_us=1000000");
             return 0;
         }

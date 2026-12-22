@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.2.1.0")]
-[assembly: AssemblyFileVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyFileVersion("0.3.0.0")]
 
 namespace Arkadia.Downloader
 {
@@ -357,6 +357,7 @@ namespace Arkadia.Downloader
                     jobList.SelectedItem = job; jobList.ScrollIntoView(job);
                     AppendLog(job.Url);
                     // Progress is marshalled to the UI thread. Ignore late callback messages after a terminal state.
+                    string conversionStage = "Preparing compatible MP4";
                     Progress<string> reporter = new Progress<string>(line =>
                     {
                         double percent; string detail;
@@ -372,7 +373,10 @@ namespace Arkadia.Downloader
                             if (job.State == "Downloading")
                             {
                                 job.Detail = line.Substring(Engine.PostPrefix.Length);
-                                job.Percent = Math.Max(job.Percent, 85);
+                                conversionStage = job.Detail.TrimEnd('…');
+                                // An NVENC retry begins from the original source, so reset conversion progress.
+                                job.Percent = job.Detail.StartsWith("NVIDIA NVENC failed", StringComparison.Ordinal) ?
+                                    85 : Math.Max(job.Percent, 85);
                                 UpdateQueueSummary();
                             }
                             AppendLog(line);
@@ -384,7 +388,7 @@ namespace Arkadia.Downloader
                                 System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mp4Percent))
                             {
                                 job.Percent = Math.Max(job.Percent, Math.Min(99, 85 + mp4Percent * 0.14));
-                                job.Detail = "Preparing compatible MP4… " + mp4Percent.ToString("0") + "%";
+                                job.Detail = conversionStage + "… " + mp4Percent.ToString("0") + "%";
                                 UpdateQueueSummary();
                             }
                         }

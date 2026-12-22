@@ -230,11 +230,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -335,12 +335,12 @@ namespace Arkadia.Downloader
                 using (WebClient web = new WebClient())
                 using (token.Register(() => web.CancelAsync()))
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
                     status.Report("Getting " + label + " checksum…");
                     byte[] checksumBytes = await web.DownloadDataTaskAsync(new Uri(checksumUrl));
                     token.ThrowIfCancellationRequested();
                     string expected = SingleChecksum(DecodeChecksum(checksumBytes));
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.1";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
                     };
@@ -488,7 +488,27 @@ namespace Arkadia.Downloader
             return info;
         }
 
-        public static string MP4Arguments(string source, string target, MediaInfo info)
+        private static string[] NvencVideoOptions()
+        {
+            // A quality-targeted high-quality H.264 profile: no fixed bitrate or resolution cap.
+            // CPU decoding/filtering is kept compatible with HDR tone mapping and any input codec.
+            return new[] { "-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq",
+                "-rc", "vbr", "-cq", "18", "-b:v", "0", "-profile:v", "high", "-pix_fmt", "yuv420p" };
+        }
+
+        public static string NvencProbeArguments()
+        {
+            // Listing FFmpeg encoders is insufficient: a real encode verifies the driver and device.
+            List<string> args = new List<string> {
+                "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                "color=c=black:s=128x128:r=30", "-frames:v", "2", "-an"
+            };
+            args.AddRange(NvencVideoOptions());
+            args.AddRange(new[] { "-f", "null", "-" });
+            return String.Join(" ", args.ConvertAll(Quote).ToArray());
+        }
+
+        public static string MP4Arguments(string source, string target, MediaInfo info, bool useNvenc = false)
         {
             if (!info.HasVideo) throw new InvalidDataException("The downloaded file contains no video stream.");
             List<string> args = new List<string> {
@@ -498,7 +518,8 @@ namespace Arkadia.Downloader
             if (info.CopyVideo) args.AddRange(new[] { "-c:v", "copy" });
             else
             {
-                args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p" });
+                if (useNvenc) args.AddRange(NvencVideoOptions());
+                else args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p" });
                 string pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
                 if (info.HDR)
                 {
@@ -555,6 +576,77 @@ namespace Arkadia.Downloader
             });
         }
 
+        private static async Task<bool> TestNvencAsync(string ffmpeg, string staging,
+            IProgress<string> reporter, CancellationToken token)
+        {
+            reporter.Report(PostPrefix + "Checking NVIDIA NVENC hardware support…");
+            using (CancellationTokenSource probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                probeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                try
+                {
+                    UtilityResult probe = await RunUtilityAsync(ffmpeg, NvencProbeArguments(), staging, reporter, probeTimeout.Token);
+                    token.ThrowIfCancellationRequested();
+                    if (probe.ExitCode == 0)
+                    {
+                        reporter.Report("NVENC hardware test passed.");
+                        return true;
+                    }
+                    reporter.Report("NVENC hardware test unavailable (exit " + probe.ExitCode + "); using CPU encoding.");
+                }
+                catch (OperationCanceledException)
+                {
+                    token.ThrowIfCancellationRequested();
+                    reporter.Report("NVENC hardware test timed out; using CPU encoding.");
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    reporter.Report("NVENC hardware test could not start; using CPU encoding: " + ex.Message);
+                }
+            }
+            return false;
+        }
+
+        // An unsuccessful encode (including incompatible output) is never published. A failed
+        // NVENC attempt may safely retry from the already downloaded, unmodified source.
+        private static async Task<string> ConvertAndVerifyAsync(string ffmpeg, string ffprobe,
+            string source, string converted, string staging, MediaInfo info, bool useNvenc,
+            IProgress<string> reporter, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (File.Exists(converted)) File.Delete(converted);
+            string stage = info.CopyVideo ?
+                (info.CopyAudio ? "Packaging compatible MP4 (lossless)…" : "Copying video and encoding compatible AAC audio…") :
+                (useNvenc ? "Encoding H.264 MP4 using NVIDIA NVENC (GPU)…" : "Encoding H.264 MP4 using CPU (x264)…");
+            reporter.Report(PostPrefix + stage);
+            UtilityResult convert = await RunUtilityAsync(ffmpeg,
+                MP4Arguments(source, converted, info, useNvenc), staging, reporter, token, line => {
+                    if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && info.DurationSeconds > 0)
+                    {
+                        long micros;
+                        if (Int64.TryParse(line.Substring("out_time_us=".Length), out micros))
+                        {
+                            double percent = Math.Max(0, Math.Min(100, micros / (info.DurationSeconds * 1000000) * 100));
+                            reporter.Report(ConvertPrefix + percent.ToString("0.0", CultureInfo.InvariantCulture));
+                        }
+                    }
+                });
+            if (convert.ExitCode != 0 || !File.Exists(converted) || new FileInfo(converted).Length == 0)
+                return "MP4 conversion failed (FFmpeg exit " + convert.ExitCode + "). See Copy log.";
+            string verifyArgs = String.Join(" ", Array.ConvertAll(new[] {
+                "-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt,color_transfer,profile,channels:format=duration",
+                "-of", "compact=p=0:nk=0", converted
+            }, Quote));
+            UtilityResult verify = await RunUtilityAsync(ffprobe, verifyArgs, staging, reporter, token);
+            MediaInfo checkedMedia = ParseProbe(verify.Output);
+            if (verify.ExitCode != 0 || !checkedMedia.HasVideo || !checkedMedia.CopyVideo ||
+                (info.HasAudio && !checkedMedia.HasAudio) || !checkedMedia.CopyAudio)
+                return "The MP4 failed codec verification. No final file was published.";
+            reporter.Report("MP4 codec verification passed (" + (info.CopyVideo ? "video stream copied" : useNvenc ? "NVIDIA NVENC GPU" : "CPU x264") + ").");
+            return null;
+        }
+
         public static async Task<DownloadResult> DownloadCompatibleAsync(string executable, string url, string folder,
             IProgress<string> reporter, CancellationToken token)
         {
@@ -586,35 +678,25 @@ namespace Arkadia.Downloader
             if (probe.ExitCode != 0) return new DownloadResult { Error = "FFprobe could not read the source video. See Copy log." };
             MediaInfo info = ParseProbe(probe.Output);
             if (!info.HasVideo) return new DownloadResult { Error = "The downloaded file has no video stream." };
-            reporter.Report(PostPrefix + (info.CopyVideo && info.CopyAudio ? "Packaging compatible MP4 (lossless)…" : "Encoding compatible H.264/AAC MP4…"));
+            string ffmpeg = Path.Combine(tools, "ffmpeg.exe");
+            string ffprobe = Path.Combine(tools, "ffprobe.exe");
+            bool useNvenc = !info.CopyVideo && await TestNvencAsync(ffmpeg, staging, reporter, token);
 
             // Never overwrite an existing output; pick a numbered filename instead.
             // Conversion happens in staging, then the verified MP4 is moved into the destination.
             try
             {
-                UtilityResult convert = await RunUtilityAsync(Path.Combine(tools, "ffmpeg.exe"),
-                    MP4Arguments(source.FilePath, converted, info), staging, reporter, token, line => {
-                        if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && info.DurationSeconds > 0)
-                        {
-                            long micros;
-                            if (Int64.TryParse(line.Substring("out_time_us=".Length), out micros))
-                            {
-                                double percent = Math.Max(0, Math.Min(100, micros / (info.DurationSeconds * 1000000) * 100));
-                                reporter.Report(ConvertPrefix + percent.ToString("0.0", CultureInfo.InvariantCulture));
-                            }
-                        }
-                    });
-                if (convert.ExitCode != 0 || !File.Exists(converted) || new FileInfo(converted).Length == 0)
-                    return new DownloadResult { Error = "MP4 conversion failed. See Copy log." };
-                string verifyArgs = String.Join(" ", Array.ConvertAll(new[] {
-                    "-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt,color_transfer,profile,channels:format=duration",
-                    "-of", "compact=p=0:nk=0", converted
-                }, Quote));
-                UtilityResult verify = await RunUtilityAsync(Path.Combine(tools, "ffprobe.exe"), verifyArgs, staging, reporter, token);
-                MediaInfo checkedMedia = ParseProbe(verify.Output);
-                if (verify.ExitCode != 0 || !checkedMedia.HasVideo || !checkedMedia.CopyVideo ||
-                    (info.HasAudio && !checkedMedia.HasAudio) || !checkedMedia.CopyAudio)
-                    return new DownloadResult { Error = "The MP4 failed codec verification. No final file was published." };
+                string error = await ConvertAndVerifyAsync(ffmpeg, ffprobe, source.FilePath, converted, staging,
+                    info, useNvenc, reporter, token);
+                if (error != null && useNvenc)
+                {
+                    token.ThrowIfCancellationRequested();
+                    reporter.Report("NVIDIA NVENC attempt unsuccessful: " + error);
+                    reporter.Report(PostPrefix + "NVIDIA NVENC failed — retrying with CPU encoding…");
+                    error = await ConvertAndVerifyAsync(ffmpeg, ffprobe, source.FilePath, converted, staging,
+                        info, false, reporter, token);
+                }
+                if (error != null) return new DownloadResult { Error = error };
                 token.ThrowIfCancellationRequested();
                 int suffix = 2;
                 while (File.Exists(finalPath))

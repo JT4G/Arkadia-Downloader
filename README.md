@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.2.1**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.0**.
 
 ## Getting started
 
@@ -24,7 +24,7 @@ For a portable build, copy the executable to a writable folder; its `tools` subf
 | YouTube | Watch, youtu.be, Shorts, archived live and embed links |
 | X / Twitter | x.com and twitter.com status links, including explicit /video/N links |
 
-Paste links from different platforms in one queue. Arkadia always requests the best available source streams. Every completed download is published as an MP4 with H.264 4:2:0 video and AAC-LC audio (when audio exists). Compatible streams are copied without re-encoding; incompatible ones are converted at high quality (H.264 CRF 18), maintaining source resolution except for padding odd dimensions. HDR is tone-mapped to SDR for playback compatibility. There is no quality setting.
+Paste links from different platforms in one queue. Arkadia always requests the best available source streams. Every completed download is published as an MP4 with H.264 4:2:0 video and AAC-LC audio (when audio exists). Compatible streams are copied without re-encoding; incompatible ones are converted at high quality (NVIDIA NVENC P6/HQ/CQ 18 when supported, otherwise CPU x264 CRF 18), maintaining source resolution except for padding odd dimensions. HDR is tone-mapped to SDR for playback compatibility. There is no quality setting.
 
 Live broadcasts, channels, playlists, private content and login-required videos are not supported. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
 
@@ -56,6 +56,10 @@ pwsh -NoProfile -File .\Build.ps1 -Test
 ```
 
 The native .NET Framework build uses Windows' built-in C# compiler. Tests cover three-platform URL normalization, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
+
+### Automatic GPU acceleration
+
+When a source video needs re-encoding, Arkadia performs a tiny real H.264 NVENC encode to check whether the installed NVIDIA GPU and driver support the bundled FFmpeg encoder. If successful, Arkadia encodes the video using NVENC high-quality mode (P6, VBR CQ 18, no fixed target bitrate) while keeping the existing AAC audio compatibility and output verification. If the test, actual GPU encoding, or GPU output verification fails, Arkadia automatically retries with the CPU x264 encoder from the original downloaded source, without downloading the video again. Already-compatible video is still copied without re-encoding. Decoding and HDR filters remain on CPU. No drivers, CUDA SDK or other additional GPU dependencies are installed by the app; a working NVIDIA driver is required for NVENC. Actual speed, size and visual quality vary by GPU and source; NVENC CQ and x264 CRF are not directly equivalent.
 
 ### Deno installation regression test
 
