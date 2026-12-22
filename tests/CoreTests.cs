@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
 using Arkadia.Downloader;
@@ -31,7 +32,13 @@ internal class CoreTests
             url == "https://www.tiktok.com/@test/video/100", "Full video normalization");
         Assert(VideoLinks.TryNormalize(" https://vm.tiktok.com/Zabc123/ ", out url) && url == "https://vm.tiktok.com/Zabc123/", "Short link");
         Assert(VideoLinks.TryNormalize("https://www.tiktok.com/t/Zabc123/", out url), "Share link");
-        foreach (string bad in new[] {"https://tiktok.com.evil.test/@test/video/100", "https://www.tiktok.com/@test", "https://www.tiktok.com/@test/photo/100", "https://user@www.tiktok.com/@test/video/100", "http://www.tiktok.com/@test/video/100", "https://www.tiktok.com:123/@test/video/100"})
+        const string yt = "dQw4w9WgXcQ";
+        foreach (string input in new[] { "https://www.youtube.com/watch?v=" + yt + "&list=PLexample", "https://youtu.be/" + yt + "?si=abc", "https://m.youtube.com/shorts/" + yt, "https://youtube.com/live/" + yt })
+            Assert(VideoLinks.TryNormalize(input, out url) && url == "https://www.youtube.com/watch?v=" + yt && VideoLinks.Platform(url) == "YouTube", "YouTube video normalization: " + input);
+        foreach (string input in new[] { "https://twitter.com/test/status/12345?s=20", "https://x.com/test/status/12345", "https://mobile.twitter.com/i/web/status/12345/video/1" })
+            Assert(VideoLinks.TryNormalize(input, out url) && url == "https://x.com/i/web/status/12345" && VideoLinks.Platform(url) == "X / Twitter", "X status normalization: " + input);
+        Assert(VideoLinks.TryNormalize("https://x.com/test/status/12345/video/2", out url) && url.EndsWith("/video/2"), "X explicit video index");
+        foreach (string bad in new[] {"https://tiktok.com.evil.test/@test/video/100", "https://www.tiktok.com/@test", "https://www.tiktok.com/@test/photo/100", "https://user@www.tiktok.com/@test/video/100", "http://www.tiktok.com/@test/video/100", "https://www.tiktok.com:123/@test/video/100", "https://youtube.com/playlist?list=PL123", "https://youtube.com/@test", "https://youtu.be/tooshort", "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ", "https://x.com/test", "https://x.com/test/status/abc", "https://twitter.com.evil.test/test/status/123"})
             Assert(!VideoLinks.TryNormalize(bad, out url), "Reject invalid link: " + bad);
         List<int> invalid;
         List<string> links = VideoLinks.Parse("https://tiktok.com/@test/video/100\r\nhttps://www.tiktok.com/@test/video/100?foo=1\r\ninvalid\r\n", out invalid);
@@ -42,11 +49,34 @@ internal class CoreTests
         Assert(!Engine.TryProgress("ARK_PROGRESS: NaN%|NA|NA", out percent, out detail), "Invalid progress");
         string sha = new string('a', 64);
         Assert(Engine.ExpectedHash(sha + " *yt-dlp.exe\n") == sha, "SHA checksum parser");
+        Assert(Engine.SingleChecksum(sha + "  deno.zip\n") == sha && Engine.SingleChecksum(sha + "\r\n") == sha, "Helper SHA checksum parser");
+        bool malformed = false;
+        try { Engine.SingleChecksum("not a checksum"); } catch (InvalidDataException) { malformed = true; }
+        Assert(malformed, "Reject malformed checksum");
         Assert(Engine.Quote("C:\\hello world\\") == "\"C:\\hello world\\\\\"", "Windows trailing slash quoting");
         string folder = Path.Combine(Path.GetTempPath(), "Arkadia test " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
+            string tools = Path.GetDirectoryName(fake);
+            string ytArgs = Engine.Arguments("https://youtu.be/" + yt, folder, tools);
+            Assert(ytArgs.Contains("bv*+ba/b") && ytArgs.Contains("--ffmpeg-location") && ytArgs.Contains("deno:") &&
+                ytArgs.Contains("--merge-output-format") && ytArgs.Contains("https://www.youtube.com/watch?v=" + yt), "YouTube merge and runtime options");
+            string xArgs = Engine.Arguments("https://twitter.com/test/status/123", folder, tools);
+            Assert(xArgs.Contains("bv*+ba/b") && xArgs.Contains("--ffmpeg-location") && !xArgs.Contains("deno:") && xArgs.Contains("https://x.com/i/web/status/123"), "X direct video options");
+            string zipPath = Path.Combine(folder, "fixture.zip");
+            using (ZipArchive zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                foreach (string filename in new[] {"ffmpeg-test/bin/ffmpeg.exe", "ffmpeg-test/bin/ffprobe.exe", "../../outside.txt"})
+                {
+                    using (Stream stream = zip.CreateEntry(filename).Open()) stream.WriteByte(42);
+                }
+            }
+            string staged = Path.Combine(folder, "staged");
+            Directory.CreateDirectory(staged);
+            Engine.ExtractExecutables(zipPath, staged, true);
+            Assert(File.Exists(Path.Combine(staged, "ffmpeg.exe")) && File.Exists(Path.Combine(staged, "ffprobe.exe")) &&
+                Directory.GetFiles(staged).Length == 2, "Only expected ZIP executables extracted");
             Sink sink = new Sink();
             DownloadResult ok = await Engine.DownloadAsync(fake, "https://www.tiktok.com/@test/video/100", folder, sink, CancellationToken.None);
             Assert(ok.Success && File.Exists(ok.FilePath) && sink.Lines.Exists(v => v.StartsWith(Engine.ProgressPrefix)), "Successful process protocol");
@@ -63,6 +93,24 @@ internal class CoreTests
                 Assert(cancelled, "Process cancellation");
             }
             Assert(!Engine.IsOutputFile(folder, fake), "Reject output outside destination");
+            DownloadResult youtube = await Engine.DownloadAsync(fake, "https://youtu.be/" + yt, folder, sink, CancellationToken.None);
+            Assert(youtube.Success, "YouTube process protocol");
+            DownloadResult x = await Engine.DownloadAsync(fake, "https://twitter.com/test/status/12345", folder, sink, CancellationToken.None);
+            Assert(x.Success, "X process protocol");
+            Engine.MediaInfo compatible = Engine.ParseProbe("codec_name=h264|profile=High|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709\ncodec_name=aac|profile=LC|codec_type=audio|channels=2\nduration=3.5");
+            Assert(compatible.HasVideo && compatible.HasAudio && compatible.CopyVideo && compatible.CopyAudio && compatible.DurationSeconds == 3.5, "Compatible codecs detected");
+            Assert(Engine.MP4Arguments("source.mp4", "target.tmp", compatible).Contains("\"-c:v\" \"copy\""), "Lossless remux for compatible codecs");
+            Engine.MediaInfo different = Engine.ParseProbe("codec_name=vp9|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709\ncodec_name=opus|codec_type=audio|channels=2");
+            string convertArgs = Engine.MP4Arguments("source.webm", "target.tmp", different);
+            Assert(convertArgs.Contains("libx264") && convertArgs.Contains("aac_low") && convertArgs.Contains("+faststart"), "Convert incompatible VP9/Opus to H.264/AAC");
+            string fakeTools = Path.Combine(folder, "tools");
+            Directory.CreateDirectory(fakeTools);
+            foreach (string name in new[] { "yt-dlp.exe", "ffprobe.exe", "ffmpeg.exe" }) File.Copy(fake, Path.Combine(fakeTools, name));
+            string fakeDownloader = Path.Combine(fakeTools, "yt-dlp.exe");
+            DownloadResult final = await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt, folder, sink, CancellationToken.None);
+            Assert(final.Success && File.Exists(final.FilePath) && Path.GetExtension(final.FilePath) == ".mp4", "Publish verified MP4");
+            DownloadResult second = await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt, folder, sink, CancellationToken.None);
+            Assert(second.Success && final.FilePath != second.FilePath && File.Exists(final.FilePath), "Existing videos are never overwritten");
         }
         finally { Directory.Delete(folder, true); }
     }

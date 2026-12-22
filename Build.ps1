@@ -25,7 +25,7 @@ function Invoke-Compiler([string[]] $CompilerArguments) {
 $Dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 $Exe = Join-Path $Dist 'Arkadia Downloader.exe'
-$References = @('System.dll', 'System.Core.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll') |
+$References = @('System.dll', 'System.Core.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll') |
     ForEach-Object { '/reference:' + (Find-FrameworkAssembly $_) }
 $Common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4')
 $AppArgs = $Common + @('/target:winexe', "/out:$Exe",
@@ -42,7 +42,7 @@ if ($Test) {
     $Fake = Join-Path $TestDir 'FakeEngine.exe'
     $Tests = Join-Path $TestDir 'CoreTests.exe'
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Fake", (Join-Path $Root 'tests\FakeEngine.cs')))
-    Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests", (Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
+    Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests") + @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
     & $Tests $Fake
     if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
     $Smoke = Start-Process -FilePath $Exe -ArgumentList '--smoke-test' -Wait -PassThru

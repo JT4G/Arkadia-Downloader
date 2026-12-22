@@ -10,17 +10,19 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Navigation;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Arkadia Downloader")]
-[assembly: AssemblyDescription("TikTok video downloader for Windows")]
+[assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
-[assembly: AssemblyCompany("Arkadia")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyCompany("JT4G")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 
 namespace Arkadia.Downloader
 {
@@ -76,7 +78,7 @@ namespace Arkadia.Downloader
         public DownloadJob(string url)
         {
             Url = url;
-            DisplayName = url;
+            DisplayName = VideoLinks.Platform(url) + "  |  " + url;
             Detail = "Waiting to download";
             State = "Queued";
         }
@@ -143,6 +145,11 @@ namespace Arkadia.Downloader
             download.Click += async delegate { await StartDownloads(); };
             cancel.Click += delegate { RequestCancellation(); };
             window.Closing += OnClosing;
+            Find<Hyperlink>("CreatorLink").RequestNavigate += delegate(object sender, RequestNavigateEventArgs e) {
+                e.Handled = true;
+                try { Process.Start(new ProcessStartInfo { FileName = "https://jt4g.com", UseShellExecute = true }); }
+                catch (Exception ex) { ShowError("Could not open JT4G website: " + ex.Message); }
+            };
         }
 
         private T Find<T>(string name) where T : class
@@ -265,7 +272,7 @@ namespace Arkadia.Downloader
         {
             bool installed = File.Exists(enginePath);
             engineStatus.Text = installed ? "yt-dlp engine ready" : "yt-dlp engine not installed";
-            updateEngine.Content = installed ? "Update engine" : "Install engine";
+            updateEngine.Content = installed ? "Update yt-dlp" : "Install engine";
         }
 
         private void SetBusy(bool value, bool canCancel)
@@ -308,11 +315,11 @@ namespace Arkadia.Downloader
             List<string> urls = VideoLinks.Parse(urlInput.Text, out invalid);
             if (invalid.Count > 0)
             {
-                ShowError("Invalid TikTok video link on line(s) " + String.Join(", ", invalid) +
-                    ". Paste a full HTTPS video link or a vm.tiktok.com / vt.tiktok.com share link, one per line.");
+                ShowError("Invalid video link on line(s) " + String.Join(", ", invalid) +
+                    ". Paste an individual HTTPS video link from TikTok, YouTube, or X / Twitter, one per line.");
                 return;
             }
-            if (urls.Count == 0) { statusText.Text = "Paste at least one TikTok video link."; urlInput.Focus(); return; }
+            if (urls.Count == 0) { statusText.Text = "Paste at least one TikTok, YouTube or X video link."; urlInput.Focus(); return; }
 
             string folder;
             try { folder = Path.GetFullPath(folderInput.Text); Directory.CreateDirectory(folder); SaveFolder(folder); }
@@ -339,6 +346,7 @@ namespace Arkadia.Downloader
             SetBusy(true, true);
             AppendLog("Starting " + Jobs.Count + " video(s) in " + folder);
 
+            string ffmpegSetupError = null, denoSetupError = null;
             try
             {
                 foreach (DownloadJob job in Jobs)
@@ -356,7 +364,28 @@ namespace Arkadia.Downloader
                         {
                             if (job.State == "Downloading")
                             {
-                                job.Percent = percent; job.Detail = detail; UpdateQueueSummary();
+                                job.Percent = Math.Max(job.Percent, percent * 0.85); job.Detail = detail; UpdateQueueSummary();
+                            }
+                        }
+                        else if (line.StartsWith(Engine.PostPrefix, StringComparison.Ordinal))
+                        {
+                            if (job.State == "Downloading")
+                            {
+                                job.Detail = line.Substring(Engine.PostPrefix.Length);
+                                job.Percent = Math.Max(job.Percent, 85);
+                                UpdateQueueSummary();
+                            }
+                            AppendLog(line);
+                        }
+                        else if (line.StartsWith(Engine.ConvertPrefix, StringComparison.Ordinal))
+                        {
+                            double mp4Percent;
+                            if (job.State == "Downloading" && Double.TryParse(line.Substring(Engine.ConvertPrefix.Length),
+                                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mp4Percent))
+                            {
+                                job.Percent = Math.Max(job.Percent, Math.Min(99, 85 + mp4Percent * 0.14));
+                                job.Detail = "Preparing compatible MP4… " + mp4Percent.ToString("0") + "%";
+                                UpdateQueueSummary();
                             }
                         }
                         else AppendLog(line);
@@ -364,11 +393,43 @@ namespace Arkadia.Downloader
 
                     try
                     {
-                        DownloadResult result = await Engine.DownloadAsync(enginePath, job.Url, folder, reporter, source.Token);
+                        string tools = Path.GetDirectoryName(enginePath);
+                        bool youtube = VideoLinks.Platform(job.Url) == "YouTube";
+                        Progress<string> setup = new Progress<string>(message => {
+                            if (job.State == "Downloading") { job.Detail = message; statusText.Text = message; }
+                        });
+                        if (ffmpegSetupError != null) throw new InvalidOperationException(ffmpegSetupError);
+                        if (!Engine.HasFFmpeg(tools))
+                        {
+                            try
+                            {
+                                await Engine.EnsureFFmpegAsync(tools, setup, source.Token);
+                                AppendLog("FFmpeg / FFprobe installed and publisher SHA-256 verified.");
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex) { ffmpegSetupError = "FFmpeg could not be installed: " + ex.Message; throw new InvalidOperationException(ffmpegSetupError, ex); }
+                        }
+                        if (youtube)
+                        {
+                            if (denoSetupError != null) throw new InvalidOperationException(denoSetupError);
+                            if (!Engine.HasDeno(tools))
+                            {
+                                try
+                                {
+                                    await Engine.EnsureDenoAsync(tools, setup, source.Token);
+                                    AppendLog("Deno installed and publisher SHA-256 verified.");
+                                }
+                                catch (OperationCanceledException) { throw; }
+                                catch (Exception ex) { denoSetupError = "Deno could not be installed: " + ex.Message; throw new InvalidOperationException(denoSetupError, ex); }
+                            }
+                        }
+                        source.Token.ThrowIfCancellationRequested();
+                        statusText.Text = "Downloading " + (Jobs.IndexOf(job) + 1) + " of " + Jobs.Count;
+                        DownloadResult result = await Engine.DownloadCompatibleAsync(enginePath, job.Url, folder, reporter, source.Token);
                         if (result.Success)
                         {
                             job.FilePath = result.FilePath;
-                            job.DisplayName = Path.GetFileName(result.FilePath);
+                            job.DisplayName = VideoLinks.Platform(job.Url) + "  |  " + Path.GetFileName(result.FilePath);
                             job.Percent = 100;
                             job.SetState("Complete", "Saved to " + folder);
                             AppendLog("Saved: " + result.FilePath);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,6 +18,9 @@ namespace Arkadia.Downloader
         private static readonly Regex VideoPath = new Regex(@"^/@[A-Za-z0-9._]+/video/[0-9]+/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex ShortPath = new Regex(@"^/[A-Za-z0-9_-]+/?$", RegexOptions.CultureInvariant);
         private static readonly Regex SharePath = new Regex(@"^/t/[A-Za-z0-9_-]+/?$", RegexOptions.CultureInvariant);
+        private static readonly Regex YouTubeId = new Regex(@"^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant);
+        private static readonly Regex YouTubePath = new Regex(@"^/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})/?$", RegexOptions.CultureInvariant);
+        private static readonly Regex XStatus = new Regex(@"^/(?:[A-Za-z0-9_]+|i/web)/status/([0-9]+)(?:/video/([1-9][0-9]*))?/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static bool TryNormalize(string input, out string url)
         {
@@ -26,19 +30,60 @@ namespace Arkadia.Downloader
                 uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0)
                 return false;
             string host = uri.Host.ToLowerInvariant(), path = uri.AbsolutePath.TrimEnd('/');
+
             if (host == "www.tiktok.com" || host == "tiktok.com" || host == "m.tiktok.com")
             {
                 if (!VideoPath.IsMatch(path) && !SharePath.IsMatch(path)) return false;
-                host = "www.tiktok.com";
+                url = "https://www.tiktok.com" + path + (VideoPath.IsMatch(path) ? "" : "/");
+                return true;
             }
-            else if (host == "vm.tiktok.com" || host == "vt.tiktok.com")
+            if (host == "vm.tiktok.com" || host == "vt.tiktok.com")
             {
                 if (!ShortPath.IsMatch(path)) return false;
+                url = "https://" + host + path + "/";
+                return true;
             }
-            else return false;
-            url = "https://" + host + path;
-            if (!VideoPath.IsMatch(path)) url += "/";
-            return true;
+            if (host == "youtu.be" || host == "www.youtu.be")
+            {
+                string id = path.TrimStart('/');
+                if (!YouTubeId.IsMatch(id)) return false;
+                url = "https://www.youtube.com/watch?v=" + id;
+                return true;
+            }
+            if (host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" || host == "music.youtube.com")
+            {
+                string id = null;
+                if (path == "/watch")
+                {
+                    MatchCollection matches = Regex.Matches(uri.Query.TrimStart('?'), @"(?:^|&)v=([A-Za-z0-9_-]{11})(?=&|$)");
+                    if (matches.Count == 1) id = matches[0].Groups[1].Value;
+                }
+                else
+                {
+                    Match match = YouTubePath.Match(path);
+                    if (match.Success) id = match.Groups[1].Value;
+                }
+                if (id == null) return false;
+                url = "https://www.youtube.com/watch?v=" + id;
+                return true;
+            }
+            if (host == "x.com" || host == "www.x.com" || host == "twitter.com" || host == "www.twitter.com" || host == "mobile.twitter.com" || host == "mobile.x.com")
+            {
+                Match match = XStatus.Match(path);
+                if (!match.Success) return false;
+                // Preserve an explicit /video/N selection; otherwise download the first attachment.
+                url = "https://x.com/i/web/status/" + match.Groups[1].Value;
+                if (match.Groups[2].Success && match.Groups[2].Value != "1") url += "/video/" + match.Groups[2].Value;
+                return true;
+            }
+            return false;
+        }
+
+        public static string Platform(string normalized)
+        {
+            if (normalized.StartsWith("https://www.youtube.com/", StringComparison.Ordinal)) return "YouTube";
+            if (normalized.StartsWith("https://x.com/", StringComparison.Ordinal)) return "X / Twitter";
+            return "TikTok";
         }
 
         public static List<string> Parse(string text, out List<int> invalidLines)
@@ -88,21 +133,48 @@ namespace Arkadia.Downloader
             return result.ToString();
         }
 
-        public static string Arguments(string url, string folder)
+        public const string PostPrefix = "ARK_POST:";
+        public const string ConvertPrefix = "ARK_MP4:";
+        public const string DenoZipUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
+        public const string FFmpegZipUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+
+        public static bool HasFFmpeg(string directory)
+        {
+            return File.Exists(Path.Combine(directory, "ffmpeg.exe")) && File.Exists(Path.Combine(directory, "ffprobe.exe"));
+        }
+
+        public static bool HasDeno(string directory)
+        {
+            return File.Exists(Path.Combine(directory, "deno.exe"));
+        }
+
+        public static string Arguments(string url, string folder, string toolsDirectory)
         {
             string normalized;
-            if (!VideoLinks.TryNormalize(url, out normalized)) throw new ArgumentException("Invalid TikTok video URL.");
-            string[] args = {
-                "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--playlist-items", "1", "--no-mtime", "--no-overwrites",
-                "--windows-filenames", "--trim-filenames", "150", "--socket-timeout", "25",
-                "--retries", "3", "--extractor-retries", "2", "--color", "no_color", "--encoding", "utf-8",
-                "--format", "b[ext=mp4]/b", "--paths", "home:" + Path.GetFullPath(folder),
-                "--output", "%(uploader_id|tiktok)s - %(title).80s [%(id)s].%(ext)s",
+            if (!VideoLinks.TryNormalize(url, out normalized)) throw new ArgumentException("Invalid video URL.");
+            string platform = VideoLinks.Platform(normalized);
+            bool youtube = platform == "YouTube";
+            List<string> args = new List<string> {
+                "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--playlist-items", "1",
+                "--no-mtime", "--no-overwrites", "--windows-filenames", "--trim-filenames", "150",
+                "--socket-timeout", "25", "--retries", "3", "--extractor-retries", "2", "--color", "no_color",
+                "--encoding", "utf-8", "--match-filters", "!is_live",
+                "--paths", "home:" + Path.GetFullPath(folder),
+                "--output", platform == "TikTok" ? "%(uploader_id|tiktok)s - %(title).80s [%(id)s].%(ext)s" :
+                    "%(extractor_key)s - %(uploader_id|video)s - %(title).80s [%(id)s].%(ext)s",
                 "--newline", "--progress", "--no-simulate",
                 "--progress-template", "download:" + ProgressPrefix + "%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
-                "--print", "after_move:" + FilePrefix + "%(filepath)s", "--", normalized
+                "--progress-template", "postprocess:" + PostPrefix + "Merging source streams…",
+                "--print", "after_move:" + FilePrefix + "%(filepath)s"
             };
-            return String.Join(" ", Array.ConvertAll(args, Quote));
+            // Keep the best available source streams; the compatibility step creates the final MP4.
+            // Matroska is an intermediate container, allowing source codecs to be merged without loss.
+            args.AddRange(new[] { "--format", "bv*+ba/b", "--merge-output-format", "mkv",
+                "--ffmpeg-location", toolsDirectory });
+            if (youtube)
+                args.AddRange(new[] { "--no-js-runtimes", "--js-runtimes", "deno:" + Path.Combine(toolsDirectory, "deno.exe") });
+            args.Add("--"); args.Add(normalized);
+            return String.Join(" ", args.ConvertAll(Quote).ToArray());
         }
 
         public static bool TryProgress(string line, out double percent, out string detail)
@@ -158,11 +230,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.1.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.1.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -178,6 +250,116 @@ namespace Arkadia.Downloader
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
+        public static string SingleChecksum(string checksums)
+        {
+            Match match = Regex.Match(checksums.Trim(), @"^([0-9a-fA-F]{64})(?:\s+[^\r\n]+)?$");
+            if (!match.Success) throw new InvalidDataException("Invalid published SHA-256 checksum.");
+            return match.Groups[1].Value.ToLowerInvariant();
+        }
+
+        // Extract only the specific executable(s), rather than any archive-controlled paths.
+        // A staged archive is checked against the publisher's SHA-256 before extraction.
+        public static void ExtractExecutables(string archive, string staging, bool ffmpeg)
+        {
+            string[] names = ffmpeg ? new[] { "ffmpeg.exe", "ffprobe.exe" } : new[] { "deno.exe" };
+            using (ZipArchive zip = ZipFile.OpenRead(archive))
+            {
+                foreach (string name in names)
+                {
+                    ZipArchiveEntry found = null;
+                    foreach (ZipArchiveEntry entry in zip.Entries)
+                    {
+                        string entryPath = entry.FullName.Replace('\\', '/');
+                        bool match = ffmpeg ? entryPath.EndsWith("/bin/" + name, StringComparison.OrdinalIgnoreCase) ||
+                            entryPath.Equals("bin/" + name, StringComparison.OrdinalIgnoreCase) :
+                            entryPath.Equals(name, StringComparison.OrdinalIgnoreCase);
+                        if (!match) continue;
+                        if (found != null) throw new InvalidDataException("Duplicate archive member: " + name);
+                        found = entry;
+                    }
+                    if (found == null || found.Length == 0 || found.Length > 512L * 1024 * 1024)
+                        throw new InvalidDataException("Missing or invalid executable in archive: " + name);
+                    using (Stream input = found.Open())
+                    using (FileStream output = File.Create(Path.Combine(staging, name)))
+                        input.CopyTo(output);
+                }
+            }
+        }
+
+        private static async Task InstallHelperAsync(string directory, string zipUrl, string checksumUrl,
+            string label, bool ffmpeg, IProgress<string> status, CancellationToken token)
+        {
+            Directory.CreateDirectory(directory);
+            string staging = Path.Combine(directory, "install-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            string archive = Path.Combine(staging, "helper.zip");
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                using (WebClient web = new WebClient())
+                using (token.Register(() => web.CancelAsync()))
+                {
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    status.Report("Getting " + label + " checksum…");
+                    string checksum = await web.DownloadStringTaskAsync(new Uri(checksumUrl));
+                    token.ThrowIfCancellationRequested();
+                    string expected = SingleChecksum(checksum);
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.2.0";
+                    web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
+                        status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
+                    };
+                    await web.DownloadFileTaskAsync(new Uri(zipUrl), archive);
+                    token.ThrowIfCancellationRequested();
+                    status.Report("Verifying " + label + "…");
+                    string actual = await Task.Run(() => Sha256(archive));
+                    if (!String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException(label + " checksum mismatch. Existing tools were not changed.");
+                    status.Report("Installing " + label + "…");
+                    await Task.Run(() => ExtractExecutables(archive, staging, ffmpeg));
+                    token.ThrowIfCancellationRequested();
+                    foreach (string name in ffmpeg ? new[] { "ffmpeg.exe", "ffprobe.exe" } : new[] { "deno.exe" })
+                    {
+                        string target = Path.Combine(directory, name), source = Path.Combine(staging, name);
+                        if (File.Exists(target)) File.Replace(source, target, null);
+                        else File.Move(source, target);
+                    }
+                }
+            }
+            catch { token.ThrowIfCancellationRequested(); throw; }
+            finally { try { Directory.Delete(staging, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+
+        public static Task EnsureFFmpegAsync(string directory, IProgress<string> status, CancellationToken token)
+        {
+            return HasFFmpeg(directory) ? Task.FromResult(0) :
+                InstallHelperAsync(directory, FFmpegZipUrl, FFmpegZipUrl + ".sha256", "FFmpeg", true, status, token);
+        }
+
+        public static Task EnsureDenoAsync(string directory, IProgress<string> status, CancellationToken token)
+        {
+            return HasDeno(directory) ? Task.FromResult(0) :
+                InstallHelperAsync(directory, DenoZipUrl, DenoZipUrl + ".sha256sum", "Deno", false, status, token);
+        }
+
+        private static void StopProcessTree(Process process)
+        {
+            try
+            {
+                if (process.HasExited) return;
+                // FFmpeg is a child of yt-dlp during merging. Stop the whole tree, not just its parent.
+                string taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                using (Process killer = Process.Start(new ProcessStartInfo {
+                    FileName = taskkill, Arguments = "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F",
+                    UseShellExecute = false, CreateNoWindow = true
+                }))
+                    if (killer != null) killer.WaitForExit(5000);
+                if (!process.HasExited) process.Kill();
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { try { if (!process.HasExited) process.Kill(); } catch { } }
+        }
+
         public static Task<DownloadResult> DownloadAsync(string executable, string url, string folder, IProgress<string> output, CancellationToken token)
         {
             return Task.Run(delegate
@@ -188,7 +370,7 @@ namespace Arkadia.Downloader
                 using (Process process = new Process())
                 {
                     process.StartInfo = new ProcessStartInfo {
-                        FileName = executable, Arguments = Arguments(url, folder),
+                        FileName = executable, Arguments = Arguments(url, folder, Path.GetDirectoryName(executable)),
                         WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
                         RedirectStandardOutput = true, RedirectStandardError = true,
                         StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -206,7 +388,7 @@ namespace Arkadia.Downloader
                     };
                     process.Start();
                     using (token.Register(delegate {
-                        try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                        StopProcessTree(process);
                     }))
                     {
                         process.BeginOutputReadLine();
@@ -221,6 +403,196 @@ namespace Arkadia.Downloader
                     return new DownloadResult { Success = true, FilePath = Path.GetFullPath(file) };
                 }
             });
+        }
+
+        internal sealed class MediaInfo
+        {
+            public string VideoCodec, PixelFormat, Transfer, AudioCodec, AudioProfile;
+            public int AudioChannels;
+            public double DurationSeconds;
+            public bool HasVideo, HasAudio;
+            public bool HDR { get { return Transfer == "smpte2084" || Transfer == "arib-std-b67"; } }
+            public bool CopyVideo { get { return VideoCodec == "h264" && PixelFormat == "yuv420p" && !HDR; } }
+            public bool CopyAudio { get { return !HasAudio || (AudioCodec == "aac" && AudioProfile == "LC" && AudioChannels > 0 && AudioChannels <= 2); } }
+        }
+
+        public static MediaInfo ParseProbe(string probe)
+        {
+            MediaInfo info = new MediaInfo();
+            foreach (string line in probe.Split(new[] {'\r', '\n'}, StringSplitOptions.RemoveEmptyEntries))
+            {
+                Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (string pair in line.Split('|'))
+                {
+                    int equals = pair.IndexOf('=');
+                    if (equals > 0) fields[pair.Substring(0, equals)] = pair.Substring(equals + 1);
+                }
+                string type, value;
+                if (fields.TryGetValue("duration", out value))
+                {
+                    double duration;
+                    if (Double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out duration) && duration > 0 && !Double.IsInfinity(duration))
+                        info.DurationSeconds = duration;
+                }
+                if (!fields.TryGetValue("codec_type", out type)) continue;
+                if (type == "video" && !info.HasVideo)
+                {
+                    info.HasVideo = true;
+                    if (fields.TryGetValue("codec_name", out value)) info.VideoCodec = value;
+                    if (fields.TryGetValue("pix_fmt", out value)) info.PixelFormat = value;
+                    if (fields.TryGetValue("color_transfer", out value)) info.Transfer = value;
+                }
+                if (type == "audio" && !info.HasAudio)
+                {
+                    info.HasAudio = true;
+                    if (fields.TryGetValue("codec_name", out value)) info.AudioCodec = value;
+                    if (fields.TryGetValue("profile", out value)) info.AudioProfile = value;
+                    if (fields.TryGetValue("channels", out value)) Int32.TryParse(value, out info.AudioChannels);
+                }
+            }
+            return info;
+        }
+
+        public static string MP4Arguments(string source, string target, MediaInfo info)
+        {
+            if (!info.HasVideo) throw new InvalidDataException("The downloaded file contains no video stream.");
+            List<string> args = new List<string> {
+                "-hide_banner", "-nostdin", "-v", "warning", "-nostats", "-progress", "pipe:1", "-y", "-i", source,
+                "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0", "-map_chapters", "-1"
+            };
+            if (info.CopyVideo) args.AddRange(new[] { "-c:v", "copy" });
+            else
+            {
+                args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p" });
+                string pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+                if (info.HDR)
+                {
+                    // Convert HDR to SDR BT.709 for typical social/messaging app playback.
+                    string toneMap = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,";
+                    args.AddRange(new[] { "-vf", toneMap + pad, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709" });
+                }
+                else args.AddRange(new[] { "-vf", pad });
+            }
+            if (info.CopyAudio) args.AddRange(new[] { "-c:a", "copy" });
+            else args.AddRange(new[] { "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "192k", "-ac", "2" });
+            args.AddRange(new[] { "-movflags", "+faststart", "-f", "mp4", target });
+            return String.Join(" ", args.ConvertAll(Quote).ToArray());
+        }
+
+        private sealed class UtilityResult
+        {
+            public int ExitCode;
+            public string Output, Error;
+        }
+
+        private static Task<UtilityResult> RunUtilityAsync(string executable, string arguments, string directory,
+            IProgress<string> reporter, CancellationToken token, Action<string> onOutput = null)
+        {
+            return Task.Run(delegate {
+                token.ThrowIfCancellationRequested();
+                StringBuilder stdout = new StringBuilder(), stderr = new StringBuilder();
+                using (Process p = new Process())
+                {
+                    p.StartInfo = new ProcessStartInfo {
+                        FileName = executable, Arguments = arguments, WorkingDirectory = directory,
+                        UseShellExecute = false, CreateNoWindow = true,
+                        RedirectStandardOutput = true, RedirectStandardError = true,
+                        StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                    };
+                    p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                        if (e.Data != null) { if (onOutput != null) onOutput(e.Data); else stdout.AppendLine(e.Data); }
+                    };
+                    p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                        if (e.Data == null) return;
+                        if (stderr.Length > 30000) stderr.Remove(0, stderr.Length - 15000);
+                        stderr.AppendLine(e.Data);
+                        reporter.Report(e.Data);
+                    };
+                    p.Start();
+                    using (token.Register(() => StopProcessTree(p)))
+                    {
+                        p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                        p.WaitForExit();
+                    }
+                    token.ThrowIfCancellationRequested();
+                    return new UtilityResult { ExitCode = p.ExitCode, Output = stdout.ToString(), Error = stderr.ToString().Trim() };
+                }
+            });
+        }
+
+        public static async Task<DownloadResult> DownloadCompatibleAsync(string executable, string url, string folder,
+            IProgress<string> reporter, CancellationToken token)
+        {
+            string normalized;
+            if (!VideoLinks.TryNormalize(url, out normalized)) throw new ArgumentException("Invalid video URL.");
+            // Keep incomplete source files and conversions out of the visible final destination.
+            // A per-URL hash avoids collisions and lets yt-dlp resume a previously interrupted transfer.
+            string key;
+            using (SHA256 sha = SHA256.Create())
+                key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized))).Replace("-", "").ToLowerInvariant();
+            string holding = Path.Combine(folder, ".arkadia-partials");
+            string staging = Path.Combine(holding, key.Substring(0, 24));
+            Directory.CreateDirectory(staging);
+            try { File.SetAttributes(holding, File.GetAttributes(holding) | FileAttributes.Hidden); } catch { }
+            DownloadResult source = await DownloadAsync(executable, normalized, staging, reporter, token);
+            if (!source.Success) return source;
+            token.ThrowIfCancellationRequested();
+
+            string finalName = Path.GetFileNameWithoutExtension(source.FilePath) + ".mp4";
+            string finalPath = Path.Combine(folder, finalName);
+            string converted = Path.Combine(staging, "arkadia-mp4-output.tmp");
+            string tools = Path.GetDirectoryName(executable);
+            reporter.Report(PostPrefix + "Checking video and audio codecs…");
+            string probeArguments = String.Join(" ", Array.ConvertAll(new[] {
+                "-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt,color_transfer,profile,channels:format=duration",
+                "-of", "compact=p=0:nk=0", source.FilePath
+            }, Quote));
+            UtilityResult probe = await RunUtilityAsync(Path.Combine(tools, "ffprobe.exe"), probeArguments, staging, reporter, token);
+            if (probe.ExitCode != 0) return new DownloadResult { Error = "FFprobe could not read the source video. See Copy log." };
+            MediaInfo info = ParseProbe(probe.Output);
+            if (!info.HasVideo) return new DownloadResult { Error = "The downloaded file has no video stream." };
+            reporter.Report(PostPrefix + (info.CopyVideo && info.CopyAudio ? "Packaging compatible MP4 (lossless)…" : "Encoding compatible H.264/AAC MP4…"));
+
+            // Never overwrite an existing output; pick a numbered filename instead.
+            // Conversion happens in staging, then the verified MP4 is moved into the destination.
+            try
+            {
+                UtilityResult convert = await RunUtilityAsync(Path.Combine(tools, "ffmpeg.exe"),
+                    MP4Arguments(source.FilePath, converted, info), staging, reporter, token, line => {
+                        if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && info.DurationSeconds > 0)
+                        {
+                            long micros;
+                            if (Int64.TryParse(line.Substring("out_time_us=".Length), out micros))
+                            {
+                                double percent = Math.Max(0, Math.Min(100, micros / (info.DurationSeconds * 1000000) * 100));
+                                reporter.Report(ConvertPrefix + percent.ToString("0.0", CultureInfo.InvariantCulture));
+                            }
+                        }
+                    });
+                if (convert.ExitCode != 0 || !File.Exists(converted) || new FileInfo(converted).Length == 0)
+                    return new DownloadResult { Error = "MP4 conversion failed. See Copy log." };
+                string verifyArgs = String.Join(" ", Array.ConvertAll(new[] {
+                    "-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt,color_transfer,profile,channels:format=duration",
+                    "-of", "compact=p=0:nk=0", converted
+                }, Quote));
+                UtilityResult verify = await RunUtilityAsync(Path.Combine(tools, "ffprobe.exe"), verifyArgs, staging, reporter, token);
+                MediaInfo checkedMedia = ParseProbe(verify.Output);
+                if (verify.ExitCode != 0 || !checkedMedia.HasVideo || !checkedMedia.CopyVideo ||
+                    (info.HasAudio && !checkedMedia.HasAudio) || !checkedMedia.CopyAudio)
+                    return new DownloadResult { Error = "The MP4 failed codec verification. No final file was published." };
+                token.ThrowIfCancellationRequested();
+                int suffix = 2;
+                while (File.Exists(finalPath))
+                    finalPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(finalName) + " (" + suffix++ + ").mp4");
+                File.Move(converted, finalPath);
+                try { Directory.Delete(staging, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                return new DownloadResult { Success = true, FilePath = finalPath };
+            }
+            finally
+            {
+                // A cancelled or failed conversion never leaves a partial MP4 in the destination.
+                try { if (File.Exists(converted)) File.Delete(converted); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
     }
 }

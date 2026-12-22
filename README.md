@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop downloader, starting with TikTok. **v0.1.0**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.2.0**.
 
 ## Getting started
 
@@ -12,26 +12,41 @@ git clone https://github.com/JT4G/Arkadia-Downloader.git .
 pwsh -NoProfile -File .\Build.ps1 -Test -Launch
 ```
 
-If the repository is already cloned, use `git pull --ff-only` instead of cloning. The executable is written to `dist\Arkadia Downloader.exe`. Windows PowerShell (`powershell.exe`) also works if PowerShell 7 is not installed. No Python, .NET SDK, administrator rights or FFmpeg are required.
+If the repository is already cloned, use `git pull --ff-only` instead of cloning. The executable is written to `dist\Arkadia Downloader.exe`. Windows PowerShell (`powershell.exe`) also works if PowerShell 7 is not installed. No Python, .NET SDK or administrator rights are required.
 
-For a portable build, copy the executable to a writable folder; its `tools` subfolder will be created automatically when you install the engine. A successful GitHub Actions Windows build publishes the executable as an artifact.
+For a portable build, copy the executable to a writable folder; its `tools` subfolder will be created automatically when you install the engine. A successful GitHub Actions Windows build publishes the executable as an artifact. Existing portable v0.1 installations can be upgraded by replacing the EXE while keeping the tools folder.
+
+## Supported links
+
+| Platform | Individual video links |
+| --- | --- |
+| TikTok | Full video URLs and vm/vt/www short links |
+| YouTube | Watch, youtu.be, Shorts, archived live and embed links |
+| X / Twitter | x.com and twitter.com status links, including explicit /video/N links |
+
+Paste links from different platforms in one queue. Arkadia always requests the best available source streams. Every completed download is published as an MP4 with H.264 4:2:0 video and AAC-LC audio (when audio exists). Compatible streams are copied without re-encoding; incompatible ones are converted at high quality (H.264 CRF 18), maintaining source resolution except for padding odd dimensions. HDR is tone-mapped to SDR for playback compatibility. There is no quality setting.
+
+Live broadcasts, channels, playlists, private content and login-required videos are not supported. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
 
 ## Using the app
 
-1. Paste one or more individual TikTok video URLs (one per line). Standard video links and `vm.tiktok.com`, `vt.tiktok.com` and `www.tiktok.com/t/` short links are supported.
+1. Paste one or more individual video URLs (one per line).
 2. Browse for a download folder. It defaults to `Downloads\Arkadia Downloader` and is remembered between sessions.
-3. Click **Download**. On first use, the app downloads the official Windows yt-dlp executable and checks its published SHA-256 before installing.
+3. Click **Download**. Arkadia automatically uses the best available quality and creates a compatible MP4.
 4. Watch the queue, cancel if needed, open the destination or double-click a completed video. **Copy log** copies the current session's diagnostics.
 
-**Update engine** installs the latest stable [yt-dlp release](https://github.com/yt-dlp/yt-dlp/releases) from the official repository, verifying the SHA-256 before replacing the old executable. The app uses yt-dlp as a distinct subprocess and does not bundle it into the app. Public downloads are processed locally; no third-party downloader websites, accounts or browser cookies are used by the app.
+The first download installs the official Windows yt-dlp executable after checking its published SHA-256. **Update yt-dlp** installs the latest stable release, checking the published checksum before replacing the old executable. It may be useful to update when platforms change.
+
+The first download also installs the [Gyan FFmpeg essentials build](https://www.gyan.dev/ffmpeg/builds/) (for merging and creating compatible MP4 files). The first YouTube download installs the official [Deno](https://github.com/denoland/deno/releases) JavaScript runtime for YouTube processing. The tools are downloaded as required, checked against publisher SHA-256 files, and installed locally in the app’s tools folder. Initial setup downloads extra files and takes longer. You can delete a helper while the app is closed to reinstall it next time it is needed.
+
+Tools are kept separate, not bundled or redistributed in the application. Downloads go directly through yt-dlp; the app does not send links to third-party downloader services or import browser cookies.
 
 ## Current scope
 
-- Single-file video/audio formats, preferring MP4. No FFmpeg/transcoding or unsupported separate audio/video merging.
-- Public, accessible individual videos only. No private/login-only videos, profiles or live streams. Short links are resolved by the engine; accessibility depends on TikTok.
-- Downloads are sequential; duplicates within a pasted batch are removed. Existing output files are not overwritten.
-- Cancellation can leave resumable partial files. Queue and logs are in-memory and are cleared when the app closes. Folder preference is stored under local app data.
-- TikTok may change its interfaces or block a request. Try **Update engine** and, if necessary, copy the diagnostic log.
+- Public, accessible individual videos only. Source quality depends on the platform; all completed outputs are verified H.264/AAC MP4 files. Compatibility conversion can be lossy and take time, especially at 4K. Messaging apps may still have their own upload size or resolution limits.
+- Downloads are sequential; identical normalized links within a pasted batch are removed. Existing output files are never overwritten; a new numbered name is used when necessary.
+- Cancellation stops the process tree and can leave resumable source files under the hidden `.arkadia-partials` subfolder. Only successful, codec-verified MP4s are published in the destination. Queue and logs are in-memory and cleared when the app closes. Folder preference is stored under local app data.
+- Providers may change their interfaces, enforce access restrictions or block requests. Try **Update yt-dlp** and, if necessary, copy the diagnostic log. Live network downloads require a manual test.
 - Download only content you own or have permission to save; respect applicable platform conditions and creators' rights.
 
 ## Development and testing
@@ -40,4 +55,4 @@ For a portable build, copy the executable to a writable folder; its `tools` subf
 pwsh -NoProfile -File .\Build.ps1 -Test
 ```
 
-The native .NET Framework build uses Windows' built-in C# compiler. Tests cover URL normalization, malformed links, duplicate handling, progress parsing, checksum parsing, Windows argument quoting, process success/failure, missing output and cancellation using a fake local engine. The WPF smoke test loads and lays out the embedded XAML. A live TikTok download is a manual test and is not performed by CI.
+The native .NET Framework build uses Windows' built-in C# compiler. Tests cover three-platform URL normalization, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
