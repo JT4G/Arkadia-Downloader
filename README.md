@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.2**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.3**.
 
 ## Getting started
 
@@ -14,7 +14,7 @@ pwsh -NoProfile -File .\Build.ps1 -Test -Launch
 
 If the repository is already cloned, use `git pull --ff-only` instead of cloning. The executable is written to `dist\Arkadia Downloader.exe`. Windows PowerShell (`powershell.exe`) also works if PowerShell 7 is not installed. No Python, .NET SDK or administrator rights are required.
 
-For a portable build, copy the executable to a writable folder; its `tools` subfolder will be created automatically when you install the engine. A successful GitHub Actions Windows build publishes the executable as an artifact. Existing portable v0.1 installations can be upgraded by replacing the EXE while keeping the tools folder.
+For a portable build, copy the executable to a writable folder; its `tools` subfolder will be created automatically when you install the engine. A successful GitHub Actions Windows build scans the exact distributable and publishes the executable, SHA-256 checksum and security report together as an artifact (main branch only). Existing portable v0.1 installations can be upgraded by replacing the EXE while keeping the tools folder.
 
 ## Supported links
 
@@ -68,3 +68,32 @@ Version 0.2.1 supports the Windows PowerShell `Get-FileHash` checksum format (in
 ### FFmpeg mirror installation regression test
 
 Run `pwsh -NoProfile -File .\Build.ps1 -Test -TestFFmpegInstall` to verify the real official GitHub asset digest, install FFmpeg and FFprobe temporarily, and test both binaries. Existing portable FFmpeg tools are reused unchanged.
+
+
+## Release verification
+
+The automated Windows build compiles and tests the app, then verifies the exact distributable before publishing. The release package contains:
+
+- `Arkadia Downloader.exe` — the scanned executable.
+- `SHA256SUMS.txt` — the SHA-256 digest of the executable.
+- `SECURITY-REPORT.json` — the scan result, Defender engine and security intelligence versions, source commit, checksum and Authenticode status.
+
+Microsoft Defender security intelligence is updated before an explicit custom scan of the executable (ignoring hosted runner path exclusions). A failed scan, unavailable scanner, invalid signature, stale intelligence or changed executable blocks artifact publication. The check does not change antivirus settings. A clean scan is not a guarantee of safety. Do not override browser or antivirus warnings.
+
+After unpacking a trusted GitHub build, compare its executable hash with the accompanying checksum:
+
+```powershell
+Get-FileHash -LiteralPath '.\Arkadia Downloader.exe' -Algorithm SHA256
+Get-Content -LiteralPath '.\SHA256SUMS.txt'
+Get-AuthenticodeSignature -LiteralPath '.\Arkadia Downloader.exe'
+```
+
+The current development builds are unsigned and the report explicitly records that status. The security gate supports requiring a trusted, timestamped Authenticode signature and an expected signer certificate. Once a legitimate code-signing certificate or managed signing service is configured, sign the built EXE **before** running the security gate so the checksum and scan cover the signed bytes. For example, with a trusted certificate already connected to SignTool and using a suitable RFC 3161 timestamp service:
+
+```powershell
+signtool sign /sha1 YOUR_CERTIFICATE_THUMBPRINT /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 'dist\Arkadia Downloader.exe'
+signtool verify /pa /v 'dist\Arkadia Downloader.exe'
+.\scripts\Test-ReleaseSecurity.ps1 -RequireSignature -ExpectedSignerThumbprint YOUR_CERTIFICATE_THUMBPRINT
+```
+
+Do not commit signing keys, credentials or certificates with private keys. The current GitHub workflow needs no signing secret. When a signing service is ready, configure trusted signing in a protected release environment and require its signature in the gate; no certificate is provisioned automatically. Signing proves publisher identity and integrity, not that software is free of malware.

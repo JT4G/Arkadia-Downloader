@@ -233,11 +233,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.3";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.3";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -381,7 +381,7 @@ namespace Arkadia.Downloader
             using (timeout.Token.Register(() => web.CancelAsync()))
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
+                web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.3";
                 web.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
                 try
                 {
@@ -418,7 +418,7 @@ namespace Arkadia.Downloader
                 using (WebClient web = new WebClient())
                 using (token.Register(() => web.CancelAsync()))
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.3";
                     string expected = expectedHash;
                     if (expected == null)
                     {
@@ -429,7 +429,7 @@ namespace Arkadia.Downloader
                     }
                     else if (!Regex.IsMatch(expected, @"\A[0-9a-fA-F]{64}\z"))
                         throw new InvalidDataException("Invalid published SHA-256 checksum.");
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.2";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.3";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
                     };

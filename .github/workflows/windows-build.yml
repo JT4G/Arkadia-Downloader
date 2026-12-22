@@ -8,14 +8,21 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build and test
         shell: powershell
         run: .\Build.ps1 -Test -TestDenoInstall -TestFFmpegInstall
-      - name: Upload Windows executable
-        uses: actions/upload-artifact@v4
+      - name: Scan and verify distributable
+        shell: powershell
+        run: .\scripts\Test-ReleaseSecurity.ps1
+      - name: Upload verified Windows executable
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Arkadia-Downloader-v0.3.2-windows-x64
-          path: dist/Arkadia Downloader.exe
+          name: Arkadia-Downloader-v0.3.3-windows-x64
+          path: dist/release/
           if-no-files-found: error
