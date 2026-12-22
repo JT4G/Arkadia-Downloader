@@ -83,22 +83,60 @@ internal class CoreTests
         }
     }
 
-    private static string InstalledVersion(string path)
+    private static string RunInstalledTool(string path, string arguments)
     {
         using (Process process = Process.Start(new ProcessStartInfo {
-            FileName = path, Arguments = "-version", UseShellExecute = false,
+            FileName = path, Arguments = arguments, UseShellExecute = false,
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         }))
         {
             Assert(process != null, "FFmpeg helper launched");
             Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
             Task<string> errorTask = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(15000)) { process.Kill(); throw new Exception("FFmpeg helper version test timed out."); }
+            if (!process.WaitForExit(30000)) { process.Kill(); throw new Exception("FFmpeg helper test timed out."); }
             string output = outputTask.GetAwaiter().GetResult();
             string error = errorTask.GetAwaiter().GetResult();
-            Assert(process.ExitCode == 0 && !String.IsNullOrWhiteSpace(output), "FFmpeg helper version response: " + error);
-            return output.Split('\n')[0].Trim();
+            Assert(process.ExitCode == 0, "FFmpeg helper response: " + error);
+            return output;
         }
+    }
+
+    private static string InstalledVersion(string path)
+    {
+        string output = RunInstalledTool(path, "-version");
+        Assert(!String.IsNullOrWhiteSpace(output), "FFmpeg helper version response");
+        return output.Split('\n')[0].Trim();
+    }
+
+    private static void TestRealBenchmark(string folder)
+    {
+        string ffmpeg = Path.Combine(folder, "ffmpeg.exe");
+        string ffprobe = Path.Combine(folder, "ffprobe.exe");
+        string source = Path.Combine(folder, "synthetic sample.mkv");
+        string target = Path.Combine(folder, "compatible sample.mp4");
+        RunInstalledTool(ffmpeg, "-hide_banner -v error -y -f lavfi -i testsrc2=size=160x96:rate=10 -t 64 -c:v mpeg4 -q:v 5 " + Engine.Quote(source));
+        string probe = "-v error -show_entries stream=codec_type,codec_name,pix_fmt,color_transfer,profile,channels,width,height,avg_frame_rate:format=duration -of compact=p=0:nk=0 ";
+        Engine.MediaInfo info = Engine.ParseProbe(RunInstalledTool(ffprobe, probe + Engine.Quote(source)));
+        Assert(info.Width == 160 && info.Height == 96 && info.DurationSeconds >= 60 && !info.CopyVideo, "Actual FFprobe source properties");
+        string sample = RunInstalledTool(ffmpeg, Engine.EncodeBenchmarkArguments(source, info, Engine.EncodeMode.Cpu));
+        long mediaMicros = 0;
+        foreach (string line in sample.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            long value;
+            if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
+                Int64.TryParse(line.Substring("out_time_us=".Length), out value))
+                mediaMicros = Math.Max(value, mediaMicros);
+        }
+        Assert(mediaMicros >= 5000000 && mediaMicros <= 9000000, "Real FFmpeg benchmark encodes bounded eight-second source sample");
+        RunInstalledTool(ffmpeg, Engine.MP4Arguments(source, target, info));
+        Engine.MediaInfo result = Engine.ParseProbe(RunInstalledTool(ffprobe, probe + Engine.Quote(target)));
+        Assert(result.CopyVideo && result.CopyAudio && result.Width == 160 && result.Height == 96,
+            "Real CPU conversion produces original-resolution compatible H.264 MP4");
+        string encoders = RunInstalledTool(ffmpeg, "-hide_banner -encoders");
+        string filters = RunInstalledTool(ffmpeg, "-hide_banner -filters");
+        Console.WriteLine("Real FFmpeg CPU benchmark and MP4 conversion test passed.");
+        Console.WriteLine("FFmpeg compiled capabilities: NVENC " + encoders.Contains("h264_nvenc") +
+            ", CUDA scale filter " + filters.Contains("scale_cuda") + " (GPU driver not tested on CI).");
     }
 
     private static async Task TestFFmpegInstall()
@@ -122,6 +160,7 @@ internal class CoreTests
             await Engine.EnsureFFmpegAsync(folder, again, CancellationToken.None);
             Assert(again.Lines.Count == 0, "Existing portable FFmpeg reused without downloading");
             Console.WriteLine("Existing FFmpeg reuse test passed.");
+            TestRealBenchmark(folder);
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -247,13 +286,33 @@ internal class CoreTests
             Engine.MediaInfo compatible = Engine.ParseProbe("codec_name=h264|profile=High|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709\ncodec_name=aac|profile=LC|codec_type=audio|channels=2\nduration=3.5");
             Assert(compatible.HasVideo && compatible.HasAudio && compatible.CopyVideo && compatible.CopyAudio && compatible.DurationSeconds == 3.5, "Compatible codecs detected");
             Assert(Engine.MP4Arguments("source.mp4", "target.tmp", compatible).Contains("\"-c:v\" \"copy\""), "Lossless remux for compatible codecs");
-            Engine.MediaInfo different = Engine.ParseProbe("codec_name=vp9|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709\ncodec_name=opus|codec_type=audio|channels=2");
+            Engine.MediaInfo different = Engine.ParseProbe("codec_name=vp9|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709|width=3840|height=2160|avg_frame_rate=30/1\ncodec_name=opus|codec_type=audio|channels=2\nduration=120");
             string convertArgs = Engine.MP4Arguments("source.webm", "target.tmp", different);
             Assert(convertArgs.Contains("libx264") && convertArgs.Contains("aac_low") && convertArgs.Contains("+faststart"), "Convert incompatible VP9/Opus to H.264/AAC");
             string nvencArgs = Engine.MP4Arguments("source.webm", "target.tmp", different, true);
             Assert(nvencArgs.Contains("h264_nvenc") && nvencArgs.Contains("\"-preset\" \"p6\"") &&
                 nvencArgs.Contains("\"-cq\" \"18\"") && nvencArgs.Contains("aac_low") &&
                 !nvencArgs.Contains("libx264"), "NVENC high-quality H.264/AAC arguments");
+            Assert(different.CanUseNvdec && different.Width == 3840 && different.Height == 2160 &&
+                different.FrameRate == "30/1", "Source geometry and frame rate are parsed");
+            string direct = Engine.MP4Arguments("source.webm", "target.tmp", different, Engine.EncodeMode.NvdecNvenc);
+            Assert(direct.Contains("\"-hwaccel\" \"cuda\"") &&
+                direct.Contains("\"-hwaccel_output_format\" \"cuda\"") &&
+                direct.IndexOf("-hwaccel_output_format", StringComparison.Ordinal) < direct.IndexOf("\"-i\"", StringComparison.Ordinal) &&
+                direct.Contains("scale_cuda=format=nv12") && direct.Contains("h264_nvenc") &&
+                direct.Contains("\"-preset\" \"p6\"") && direct.Contains("\"-cq\" \"18\"") &&
+                !direct.Contains("pad=") && !direct.Contains("-pix_fmt"), "CUDA frames stay on GPU and quality profile is unchanged");
+            foreach (string source in new[] {
+                "codec_name=vp9|codec_type=video|pix_fmt=yuv420p10le|color_transfer=smpte2084|width=3840|height=2160",
+                "codec_name=av1|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709|width=1001|height=1080",
+                "codec_name=av1|codec_type=video|pix_fmt=yuv420p10le|color_transfer=bt709|width=3840|height=2160",
+                "codec_name=av1|codec_type=video|pix_fmt=yuv420p|color_transfer=bt709" })
+                Assert(!Engine.ParseProbe(source).CanUseNvdec, "Unsupported source geometry, HDR or 10-bit preserves software filters");
+            string benchmark = Engine.EncodeBenchmarkArguments("source.webm", different, Engine.EncodeMode.NvdecNvenc);
+            Assert(benchmark.Contains("\"-ss\" \"30\"") && benchmark.Contains("\"-t\" \"8\"") &&
+                benchmark.Contains("\"-f\" \"null\" \"-\"") && benchmark.Contains("h264_nvenc") &&
+                benchmark.Contains("\"-an\"") && !benchmark.Contains("target.tmp"),
+                "Same source benchmark encodes only eight seconds without a clip");
             Assert(Engine.NvencProbeArguments().Contains("h264_nvenc") && Engine.NvencProbeArguments().Contains("lavfi") &&
                 Engine.NvencProbeArguments().Contains("1920x1080") && !Engine.NvencProbeArguments().Contains("128x128"),
                 "Hardware probe performs a real encode at compatible Full HD dimensions");
@@ -271,7 +330,7 @@ internal class CoreTests
                 "Compatible source is remuxed without probing NVENC");
             try
             {
-                foreach (string mode in new[] { "success", "probe-fail", "encode-fail", "verify-fail" })
+                foreach (string mode in new[] { "success", "probe-fail", "encode-fail", "verify-fail", "decode-fail" })
                 {
                     Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", mode);
                     Sink testSink = new Sink();
@@ -279,9 +338,9 @@ internal class CoreTests
                         folder, testSink, CancellationToken.None);
                     Assert(result.Success && Path.GetExtension(result.FilePath) == ".mp4", "Verified MP4 for NVENC scenario: " + mode);
                     byte encoder = File.ReadAllBytes(result.FilePath)[0];
-                    Assert(encoder == (mode == "success" ? 11 : 12), "Correct GPU / CPU selection for " + mode);
+                    Assert(encoder == (mode == "success" ? 13 : mode == "decode-fail" ? 11 : 12), "Correct GPU / CPU selection for " + mode);
                     Assert(testSink.Lines.Exists(v => v.Contains("Checking NVIDIA NVENC")), "Real probe used: " + mode);
-                    Assert(testSink.Lines.Exists(v => v.Contains(mode == "success" ? "NVIDIA NVENC GPU" : "CPU x264")),
+                    Assert(testSink.Lines.Exists(v => v.Contains(mode == "success" || mode == "decode-fail" ? "NVIDIA NVENC GPU" : "CPU x264")),
                         "Actual verified encoder reported: " + mode);
                     if (mode == "encode-fail" || mode == "verify-fail")
                         Assert(testSink.Lines.Exists(v => v.Contains("retrying with CPU")), "Fallback without redownload: " + mode);
@@ -290,7 +349,21 @@ internal class CoreTests
                     Assert(testSink.Lines.FindAll(v => v.StartsWith("ARK_FILE:")).Count == 1,
                         "The video is downloaded only once in " + mode);
                 }
-                foreach (string mode in new[] { "cancel-probe", "cancel-encode" })
+                foreach (string mode in new[] { "bench-gpu-fast", "bench-cpu-fast", "bench-cuda-fail", "bench-empty" })
+                {
+                    Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", mode);
+                    Sink testSink = new Sink();
+                    DownloadResult result = await Engine.DownloadCompatibleAsync(fakeDownloader, "https://youtu.be/" + yt,
+                        folder, testSink, CancellationToken.None);
+                    Assert(result.Success, "Benchmark mode saved compatible output: " + mode);
+                    byte expected = (byte)(mode == "bench-gpu-fast" ? 13 : mode == "bench-cuda-fail" ? 11 : 12);
+                    Assert(File.ReadAllBytes(result.FilePath)[0] == expected, "Benchmark selects measured faster supported path: " + mode);
+                    Assert(testSink.Lines.Exists(v => v.Contains("Benchmarking NVIDIA")), "Actual source benchmark used");
+                    Assert(testSink.Lines.FindAll(v => v.StartsWith("ARK_FILE:")).Count == 1, "Benchmark never redownloads");
+                    if (mode == "bench-empty") Assert(testSink.Lines.Exists(v => v.Contains("unavailable or incomplete")), "Empty sample rejected");
+                    else Assert(testSink.Lines.Exists(v => v.Contains("Automatic encoder selected:")), "Benchmark decision logged");
+                }
+                foreach (string mode in new[] { "cancel-probe", "cancel-encode", "bench-cancel" })
                 {
                     Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", mode);
                     Sink cancelSink = new Sink();
@@ -305,7 +378,7 @@ internal class CoreTests
                         catch (OperationCanceledException) { cancelled = true; }
                         Assert(cancelled && Directory.GetFiles(folder, "*.mp4").Length == before,
                             "GPU cancellation never publishes a partial file: " + mode);
-                        Assert(cancelSink.Lines.Exists(v => v.Contains(mode == "cancel-probe" ? "Checking NVIDIA NVENC" : "using NVIDIA NVENC (GPU)")),
+                        Assert(cancelSink.Lines.Exists(v => v.Contains(mode == "cancel-probe" ? "Checking NVIDIA NVENC" : mode == "bench-cancel" ? "Benchmarking NVIDIA" : "using NVIDIA NVDEC + NVENC (GPU)")),
                             "Cancellation reached expected GPU stage");
                         Assert(!cancelSink.Lines.Exists(v => v.Contains("retrying with CPU")),
                             "Cancellation does not silently start a CPU retry");

@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.3**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.4**.
 
 ## Getting started
 
@@ -59,7 +59,11 @@ The native .NET Framework build uses Windows' built-in C# compiler. Tests cover 
 
 ### Automatic GPU acceleration
 
-When a source video needs re-encoding, Arkadia performs a real two-frame 1920×1080 H.264 NVENC encode (avoiding false-negative minimum-frame-size restrictions) to check whether the installed NVIDIA GPU and driver support the bundled FFmpeg encoder. If successful, Arkadia encodes the video using NVENC high-quality mode (P6, VBR CQ 18, no fixed target bitrate) while keeping the existing AAC audio compatibility and output verification. If the test, actual GPU encoding, or GPU output verification fails, Arkadia automatically retries with the CPU x264 encoder from the original downloaded source, without downloading the video again. Already-compatible video is still copied without re-encoding. Decoding and HDR filters remain on CPU. No drivers, CUDA SDK or other additional GPU dependencies are installed by the app; a working NVIDIA driver is required for NVENC. Actual speed, size and visual quality vary by GPU and source; NVENC CQ and x264 CRF are not directly equivalent.
+When a source video needs re-encoding, Arkadia performs a real two-frame 1920×1080 H.264 NVENC encode to check GPU and driver support. Ordinary even-size 8-bit SDR VP8/VP9/AV1/HEVC/H.264 sources can use NVDEC decoding and NVENC encoding with CUDA hardware frames kept on the GPU. HDR, 10-bit/odd-size sources and unsupported decoders retain software decoding and existing filters. NVENC uses the same P6/HQ/CQ 18 profile without a fixed bitrate or resolution cap; CPU x264 remains CRF 18.
+
+For sources at least 60 seconds long, a bounded eight-second sample of the same downloaded original compares GPU and CPU processing time (maximum 12 seconds per attempt). No benchmark file or additional download is created. If hardware decoding fails the benchmark, Arkadia tests NVENC with software decoding. It selects GPU only if that sample is at least 10% faster than CPU, or CPU could not complete its sample while GPU succeeded. Short videos skip the comparison. Sample timing is an estimate and may not predict full-file processing exactly.
+
+If GPU encoding or output verification fails, Arkadia retries from the original downloaded source without downloading again; short videos may retry software decoding before CPU encoding. Already-compatible video is copied without encoding. Source codec, geometry, sample timings, selected encoder, final processing time and output size are logged. No drivers or CUDA SDK are installed by the app. Actual performance, file size and visual quality vary by input and system.
 
 ### Deno installation regression test
 
