@@ -1,0 +1,57 @@
+[CmdletBinding()]
+param([switch]$Test, [switch]$Launch)
+
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'Build.ps1 requires Windows with .NET Framework 4.8.' }
+
+$Root = $PSScriptRoot
+$Framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$Compiler = Join-Path $Framework 'csc.exe'
+if (-not (Test-Path -LiteralPath $Compiler)) { throw 'The built-in 64-bit .NET Framework C# compiler is missing.' }
+
+function Find-FrameworkAssembly([string] $Name) {
+    foreach ($Directory in @($Framework, (Join-Path $Framework 'WPF'))) {
+        $Path = Join-Path $Directory $Name
+        if (Test-Path -LiteralPath $Path) { return $Path }
+    }
+    throw "Missing .NET Framework assembly: $Name"
+}
+
+function Invoke-Compiler([string[]] $CompilerArguments) {
+    & $Compiler @CompilerArguments
+    if ($LASTEXITCODE -ne 0) { throw "C# compiler returned exit code $LASTEXITCODE." }
+}
+
+$Dist = Join-Path $Root 'dist'
+New-Item -ItemType Directory -Path $Dist -Force | Out-Null
+$Exe = Join-Path $Dist 'Arkadia Downloader.exe'
+$References = @('System.dll', 'System.Core.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll') |
+    ForEach-Object { '/reference:' + (Find-FrameworkAssembly $_) }
+$Common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4')
+$AppArgs = $Common + @('/target:winexe', "/out:$Exe",
+    ("/win32manifest:" + (Join-Path $Root 'src\app.manifest')),
+    ("/resource:" + (Join-Path $Root 'src\MainWindow.xaml') + ',Arkadia.MainWindow.xaml')) +
+    @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'src\Program.cs'))
+Invoke-Compiler $AppArgs
+
+Write-Host "Built: $Exe" -ForegroundColor Green
+
+if ($Test) {
+    $TestDir = Join-Path $Dist 'test'
+    New-Item -ItemType Directory -Path $TestDir -Force | Out-Null
+    $Fake = Join-Path $TestDir 'FakeEngine.exe'
+    $Tests = Join-Path $TestDir 'CoreTests.exe'
+    Invoke-Compiler ($Common + @('/target:exe', "/out:$Fake", (Join-Path $Root 'tests\FakeEngine.cs')))
+    Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests", (Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
+    & $Tests $Fake
+    if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
+    $Smoke = Start-Process -FilePath $Exe -ArgumentList '--smoke-test' -Wait -PassThru
+    if ($Smoke.ExitCode -ne 0) {
+        $Log = Join-Path ([IO.Path]::GetTempPath()) 'arkadia-smoke-error.txt'
+        if (Test-Path -LiteralPath $Log) { Get-Content -LiteralPath $Log }
+        throw "WPF smoke test failed: $($Smoke.ExitCode)"
+    }
+    Write-Host 'Core and WPF smoke tests passed.' -ForegroundColor Green
+}
+
+if ($Launch) { Start-Process -FilePath $Exe }

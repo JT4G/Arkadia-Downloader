@@ -1,0 +1,21 @@
+name: Windows build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        shell: powershell
+        run: .\Build.ps1 -Test
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arkadia-Downloader-v0.1.0-windows-x64
+          path: dist/Arkadia Downloader.exe
+          if-no-files-found: error

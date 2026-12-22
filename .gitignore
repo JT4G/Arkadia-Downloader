@@ -1,0 +1,5 @@
+dist/
+tools/
+*.user
+*.part
+*.tmp
