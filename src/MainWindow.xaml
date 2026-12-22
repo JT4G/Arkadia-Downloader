@@ -160,7 +160,7 @@
       <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="1" Margin="12,0,18,0">
         <Run Text="Created by JT4G  •  "/><Hyperlink x:Name="CreatorLink" NavigateUri="https://jt4g.com" Foreground="{StaticResource Accent}" ToolTip="Open https://jt4g.com">jt4g.com</Hyperlink>
       </TextBlock>
-      <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="2" Text="v0.3.0"/>
+      <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="2" Text="v0.3.1"/>
     </Grid>
   </Grid>
 </Window>

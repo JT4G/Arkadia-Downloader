@@ -12,10 +12,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test
         shell: powershell
-        run: .\Build.ps1 -Test -TestDenoInstall
+        run: .\Build.ps1 -Test -TestDenoInstall -TestFFmpegInstall
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
-          name: Arkadia-Downloader-v0.3.0-windows-x64
+          name: Arkadia-Downloader-v0.3.1-windows-x64
           path: dist/Arkadia Downloader.exe
           if-no-files-found: error

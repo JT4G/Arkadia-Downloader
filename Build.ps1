@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test, [switch]$Launch, [switch]$TestDenoInstall)
+param([switch]$Test, [switch]$Launch, [switch]$TestDenoInstall, [switch]$TestFFmpegInstall)
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Build.ps1 requires Windows with .NET Framework 4.8.' }
@@ -25,7 +25,7 @@ function Invoke-Compiler([string[]] $CompilerArguments) {
 $Dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 $Exe = Join-Path $Dist 'Arkadia Downloader.exe'
-$References = @('System.dll', 'System.Core.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll') |
+$References = @('System.dll', 'System.Core.dll', 'System.Web.Extensions.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll', 'WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll') |
     ForEach-Object { '/reference:' + (Find-FrameworkAssembly $_) }
 $Common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4')
 $AppArgs = $Common + @('/target:winexe', "/out:$Exe",
@@ -36,15 +36,17 @@ Invoke-Compiler $AppArgs
 
 Write-Host "Built: $Exe" -ForegroundColor Green
 
-if ($Test -or $TestDenoInstall) {
+if ($Test -or $TestDenoInstall -or $TestFFmpegInstall) {
     $TestDir = Join-Path $Dist 'test'
     New-Item -ItemType Directory -Path $TestDir -Force | Out-Null
     $Fake = Join-Path $TestDir 'FakeEngine.exe'
     $Tests = Join-Path $TestDir 'CoreTests.exe'
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Fake", (Join-Path $Root 'tests\FakeEngine.cs')))
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests") + @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
-    if ($TestDenoInstall) { & $Tests $Fake --deno-install }
-    else { & $Tests $Fake }
+    $TestArgs = @($Fake)
+    if ($TestDenoInstall) { $TestArgs += '--deno-install' }
+    if ($TestFFmpegInstall) { $TestArgs += '--ffmpeg-install' }
+    & $Tests @TestArgs
     if ($LASTEXITCODE -ne 0) { throw 'Core tests failed.' }
     $Smoke = Start-Process -FilePath $Exe -ArgumentList '--smoke-test' -Wait -PassThru
     if ($Smoke.ExitCode -ne 0) {

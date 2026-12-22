@@ -27,7 +27,8 @@ internal class CoreTests
         {
             Run(args[0]).GetAwaiter().GetResult();
             Console.WriteLine("All core tests passed.");
-            if (args.Length > 1 && args[1] == "--deno-install") TestDenoInstall().GetAwaiter().GetResult();
+            if (Array.IndexOf(args, "--deno-install") >= 0) TestDenoInstall().GetAwaiter().GetResult();
+            if (Array.IndexOf(args, "--ffmpeg-install") >= 0) TestFFmpegInstall().GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -72,9 +73,89 @@ internal class CoreTests
         finally { Directory.Delete(folder, true); }
     }
 
+    private sealed class FFmpegStatus : IProgress<string>
+    {
+        public readonly List<string> Lines = new List<string>();
+        public void Report(string message)
+        {
+            lock (Lines) Lines.Add(message);
+            if (!message.StartsWith("Downloading ", StringComparison.Ordinal)) Console.WriteLine(message);
+        }
+    }
+
+    private static string InstalledVersion(string path)
+    {
+        using (Process process = Process.Start(new ProcessStartInfo {
+            FileName = path, Arguments = "-version", UseShellExecute = false,
+            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        }))
+        {
+            Assert(process != null, "FFmpeg helper launched");
+            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> errorTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(15000)) { process.Kill(); throw new Exception("FFmpeg helper version test timed out."); }
+            string output = outputTask.GetAwaiter().GetResult();
+            string error = errorTask.GetAwaiter().GetResult();
+            Assert(process.ExitCode == 0 && !String.IsNullOrWhiteSpace(output), "FFmpeg helper version response: " + error);
+            return output.Split('\n')[0].Trim();
+        }
+    }
+
+    private static async Task TestFFmpegInstall()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "Arkadia real FFmpeg mirror test " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            FFmpegStatus status = new FFmpegStatus();
+            using (CancellationTokenSource timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4)))
+                await Engine.EnsureFFmpegAsync(folder, status, timeout.Token);
+            Assert(Engine.HasFFmpeg(folder), "Verified FFmpeg and FFprobe installed");
+            Assert(status.Lines.Exists(v => v.Contains("GitHub archive SHA-256 verified and installed.")),
+                "Official GitHub mirror actually used, not the slower fallback");
+            string ffmpeg = InstalledVersion(Path.Combine(folder, "ffmpeg.exe"));
+            string ffprobe = InstalledVersion(Path.Combine(folder, "ffprobe.exe"));
+            Assert(ffmpeg.StartsWith("ffmpeg version") && ffprobe.StartsWith("ffprobe version"), "Both verified tools run");
+            Console.WriteLine("Official FFmpeg GitHub archive verified and installed: " + ffmpeg);
+            Console.WriteLine("Official FFprobe verified: " + ffprobe);
+            FFmpegStatus again = new FFmpegStatus();
+            await Engine.EnsureFFmpegAsync(folder, again, CancellationToken.None);
+            Assert(again.Lines.Count == 0, "Existing portable FFmpeg reused without downloading");
+            Console.WriteLine("Existing FFmpeg reuse test passed.");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    private static void TestMirrorMetadata()
+    {
+        string digest = new string('a', 64);
+        string asset = "{\"name\":\"ffmpeg-9.1-essentials_build.zip\",\"browser_download_url\":\"https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip\",\"digest\":\"sha256:" + digest + "\"}";
+        string valid = "{\"tag_name\":\"9.1\",\"draft\":false,\"prerelease\":false,\"assets\":[" + asset + "]}";
+        Engine.MirrorAsset result = Engine.ParseFFmpegMirrorRelease(valid);
+        Assert(result.Version == "9.1" && result.DownloadUrl.EndsWith("/9.1/ffmpeg-9.1-essentials_build.zip") &&
+            result.Sha256 == digest, "Valid stable FFmpeg mirror metadata");
+        Engine.MirrorAsset future = Engine.ParseFFmpegMirrorRelease(valid.Replace("9.1", "10.2.3"));
+        Assert(future.Version == "10.2.3" && future.DownloadUrl.Contains("ffmpeg-10.2.3-essentials_build.zip"),
+            "FFmpeg mirror release selection is version-aware");
+        foreach (string bad in new[] { "not JSON", "{}", valid.Replace("sha256:" + digest, "sha256:bad"),
+            valid.Replace("sha256:" + digest, "sha512:" + digest),
+            valid.Replace("github.com/GyanD/codexffmpeg", "evil.test/codexffmpeg"),
+            valid.Replace("\"draft\":false", "\"draft\":true"),
+            valid.Replace("\"prerelease\":false", "\"prerelease\":true"),
+            valid.Replace("essentials_build.zip", "full_build.7z"),
+            valid.Replace("\"digest\":\"sha256:" + digest + "\"", "\"digest\":null"),
+            valid.Replace(asset, asset + "," + asset) })
+        {
+            bool rejected = false;
+            try { Engine.ParseFFmpegMirrorRelease(bad); } catch (InvalidDataException) { rejected = true; }
+            Assert(rejected, "Unsafe or invalid FFmpeg mirror metadata rejected: " + bad);
+        }
+    }
+
     private static async Task Run(string fake)
     {
         Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", null);
+        TestMirrorMetadata();
         string url;
         Assert(VideoLinks.TryNormalize("https://www.tiktok.com/@test/video/100?foo=bar", out url) &&
             url == "https://www.tiktok.com/@test/video/100", "Full video normalization");

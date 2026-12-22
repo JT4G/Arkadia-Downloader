@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyFileVersion("0.3.1.0")]
 
 namespace Arkadia.Downloader
 {
@@ -401,6 +401,7 @@ namespace Arkadia.Downloader
                         bool youtube = VideoLinks.Platform(job.Url) == "YouTube";
                         Progress<string> setup = new Progress<string>(message => {
                             if (job.State == "Downloading") { job.Detail = message; statusText.Text = message; }
+                            if (!message.StartsWith("Downloading ", StringComparison.Ordinal)) AppendLog(message);
                         });
                         if (ffmpegSetupError != null) throw new InvalidOperationException(ffmpegSetupError);
                         if (!Engine.HasFFmpeg(tools))

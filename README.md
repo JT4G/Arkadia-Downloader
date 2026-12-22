@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.0**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.1**.
 
 ## Getting started
 
@@ -37,7 +37,7 @@ Live broadcasts, channels, playlists, private content and login-required videos 
 
 The first download installs the official Windows yt-dlp executable after checking its published SHA-256. **Update yt-dlp** installs the latest stable release, checking the published checksum before replacing the old executable. It may be useful to update when platforms change.
 
-The first download also installs the [Gyan FFmpeg essentials build](https://www.gyan.dev/ffmpeg/builds/) (for merging and creating compatible MP4 files). The first YouTube download installs the official [Deno](https://github.com/denoland/deno/releases) JavaScript runtime for YouTube processing. The tools are downloaded as required, checked against publisher SHA-256 files, and installed locally in the app’s tools folder. Initial setup downloads extra files and takes longer. You can delete a helper while the app is closed to reinstall it next time it is needed.
+The first download also installs the [Gyan FFmpeg essentials build](https://www.gyan.dev/ffmpeg/builds/) (for merging and creating compatible MP4 files). Arkadia prefers the publisher’s [official GitHub mirror](https://github.com/GyanD/codexffmpeg/releases/latest), selects its latest stable essentials ZIP and verifies the archive against the release asset SHA-256 digest. If that metadata, download or integrity check fails, it falls back to the original publisher website and its own published checksum; no unverified tool is installed. The first YouTube download installs the official [Deno](https://github.com/denoland/deno/releases) JavaScript runtime for YouTube processing. The tools are downloaded as required, checked against publisher SHA-256 files, and installed locally in the app’s tools folder. Initial setup downloads extra files and takes longer. You can delete a helper while the app is closed to reinstall it next time it is needed.
 
 Tools are kept separate, not bundled or redistributed in the application. Downloads go directly through yt-dlp; the app does not send links to third-party downloader services or import browser cookies.
 
@@ -64,3 +64,7 @@ When a source video needs re-encoding, Arkadia performs a tiny real H.264 NVENC 
 ### Deno installation regression test
 
 Version 0.2.1 supports the Windows PowerShell `Get-FileHash` checksum format (including BOM-marked UTF-16). The official Deno ZIP must still pass a SHA-256 comparison before extraction. The optional network integration test is `pwsh -NoProfile -File .\Build.ps1 -Test -TestDenoInstall`; it installs Deno into a temporary test folder and confirms that the verified executable runs.
+
+### FFmpeg mirror installation regression test
+
+Run `pwsh -NoProfile -File .\Build.ps1 -Test -TestFFmpegInstall` to verify the real official GitHub asset digest, install FFmpeg and FFprobe temporarily, and test both binaries. Existing portable FFmpeg tools are reused unchanged.

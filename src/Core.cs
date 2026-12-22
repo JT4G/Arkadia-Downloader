@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 
 namespace Arkadia.Downloader
 {
@@ -137,6 +138,8 @@ namespace Arkadia.Downloader
         public const string ConvertPrefix = "ARK_MP4:";
         public const string DenoZipUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
         public const string FFmpegZipUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+        public const string FFmpegMirrorApi = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest";
+        private const string FFmpegMirrorBase = "https://github.com/GyanD/codexffmpeg/releases/download/";
 
         public static bool HasFFmpeg(string directory)
         {
@@ -230,11 +233,11 @@ namespace Arkadia.Downloader
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 using (WebClient web = new WebClient())
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
                     status.Report("Getting official yt-dlp checksums…");
                     string checksums = await web.DownloadStringTaskAsync(new Uri(ReleaseBase + "SHA2-256SUMS"));
                     string expected = ExpectedHash(checksums);
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading engine… " + e.ProgressPercentage + "%");
                     };
@@ -321,8 +324,88 @@ namespace Arkadia.Downloader
             }
         }
 
+        internal sealed class MirrorAsset
+        {
+            public string Version, DownloadUrl, Sha256;
+        }
+
+        private static string JsonString(Dictionary<string, object> fields, string key)
+        {
+            object value;
+            return fields.TryGetValue(key, out value) ? value as string : null;
+        }
+
+        public static MirrorAsset ParseFFmpegMirrorRelease(string json)
+        {
+            Dictionary<string, object> release;
+            try
+            {
+                release = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 }.DeserializeObject(json)
+                    as Dictionary<string, object>;
+            }
+            catch (ArgumentException ex) { throw new InvalidDataException("Invalid FFmpeg mirror release metadata.", ex); }
+            catch (InvalidOperationException ex) { throw new InvalidDataException("Invalid FFmpeg mirror release metadata.", ex); }
+            if (release == null) throw new InvalidDataException("Missing FFmpeg mirror release metadata.");
+            string tag = JsonString(release, "tag_name");
+            object draft, prerelease, assets;
+            if (String.IsNullOrEmpty(tag) || !Regex.IsMatch(tag, @"\Av?[0-9]+(?:\.[0-9]+){1,3}\z") ||
+                !release.TryGetValue("draft", out draft) || !(draft is bool) || (bool)draft ||
+                !release.TryGetValue("prerelease", out prerelease) || !(prerelease is bool) || (bool)prerelease ||
+                !release.TryGetValue("assets", out assets) || !(assets is object[]))
+                throw new InvalidDataException("The FFmpeg mirror did not return a stable versioned release.");
+            string version = tag.StartsWith("v", StringComparison.Ordinal) ? tag.Substring(1) : tag;
+            string name = "ffmpeg-" + version + "-essentials_build.zip";
+            string url = FFmpegMirrorBase + tag + "/" + name;
+            MirrorAsset found = null;
+            foreach (object entry in (object[])assets)
+            {
+                Dictionary<string, object> asset = entry as Dictionary<string, object>;
+                if (asset == null || !String.Equals(JsonString(asset, "name"), name, StringComparison.Ordinal)) continue;
+                if (found != null) throw new InvalidDataException("Ambiguous FFmpeg mirror archive.");
+                string digest = JsonString(asset, "digest");
+                if (!String.Equals(JsonString(asset, "browser_download_url"), url, StringComparison.Ordinal) ||
+                    String.IsNullOrEmpty(digest) || !Regex.IsMatch(digest, @"\Asha256:[0-9a-fA-F]{64}\z", RegexOptions.IgnoreCase))
+                    throw new InvalidDataException("The FFmpeg mirror asset is missing a valid SHA-256 or official archive URL.");
+                found = new MirrorAsset { Version = version, DownloadUrl = url, Sha256 = digest.Substring(7).ToLowerInvariant() };
+            }
+            if (found == null) throw new InvalidDataException("The stable FFmpeg essentials ZIP was not found in the publisher's GitHub release.");
+            return found;
+        }
+
+        private static async Task<MirrorAsset> GetFFmpegMirrorAsync(IProgress<string> status, CancellationToken token)
+        {
+            status.Report("Checking official FFmpeg GitHub mirror…");
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (WebClient web = new WebClient())
+            using (timeout.Token.Register(() => web.CancelAsync()))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                web.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+                try
+                {
+                    byte[] payload = await web.DownloadDataTaskAsync(new Uri(FFmpegMirrorApi));
+                    token.ThrowIfCancellationRequested();
+                    if (payload.Length > 2 * 1024 * 1024) throw new InvalidDataException("FFmpeg mirror metadata exceeded its size limit.");
+                    return ParseFFmpegMirrorRelease(Encoding.UTF8.GetString(payload));
+                }
+                catch (WebException ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (timeout.IsCancellationRequested) throw new TimeoutException("FFmpeg mirror metadata request timed out.", ex);
+                    throw;
+                }
+                catch (OperationCanceledException ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw new TimeoutException("FFmpeg mirror metadata request timed out.", ex);
+                }
+            }
+        }
+
         private static async Task InstallHelperAsync(string directory, string zipUrl, string checksumUrl,
-            string label, bool ffmpeg, IProgress<string> status, CancellationToken token)
+            string label, bool ffmpeg, IProgress<string> status, CancellationToken token, string expectedHash = null)
         {
             Directory.CreateDirectory(directory);
             string staging = Path.Combine(directory, "install-" + Guid.NewGuid().ToString("N"));
@@ -335,12 +418,18 @@ namespace Arkadia.Downloader
                 using (WebClient web = new WebClient())
                 using (token.Register(() => web.CancelAsync()))
                 {
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
-                    status.Report("Getting " + label + " checksum…");
-                    byte[] checksumBytes = await web.DownloadDataTaskAsync(new Uri(checksumUrl));
-                    token.ThrowIfCancellationRequested();
-                    string expected = SingleChecksum(DecodeChecksum(checksumBytes));
-                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.0";
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
+                    string expected = expectedHash;
+                    if (expected == null)
+                    {
+                        status.Report("Getting " + label + " checksum…");
+                        byte[] checksumBytes = await web.DownloadDataTaskAsync(new Uri(checksumUrl));
+                        token.ThrowIfCancellationRequested();
+                        expected = SingleChecksum(DecodeChecksum(checksumBytes));
+                    }
+                    else if (!Regex.IsMatch(expected, @"\A[0-9a-fA-F]{64}\z"))
+                        throw new InvalidDataException("Invalid published SHA-256 checksum.");
+                    web.Headers[HttpRequestHeader.UserAgent] = "Arkadia-Downloader/0.3.1";
                     web.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e) {
                         status.Report("Downloading " + label + "… " + e.ProgressPercentage + "%");
                     };
@@ -365,10 +454,25 @@ namespace Arkadia.Downloader
             finally { try { Directory.Delete(staging, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
         }
 
-        public static Task EnsureFFmpegAsync(string directory, IProgress<string> status, CancellationToken token)
+        public static async Task EnsureFFmpegAsync(string directory, IProgress<string> status, CancellationToken token)
         {
-            return HasFFmpeg(directory) ? Task.FromResult(0) :
-                InstallHelperAsync(directory, FFmpegZipUrl, FFmpegZipUrl + ".sha256", "FFmpeg", true, status, token);
+            // Avoid unnecessary downloads when both portable tools are already present.
+            if (HasFFmpeg(directory)) return;
+            try
+            {
+                MirrorAsset asset = await GetFFmpegMirrorAsync(status, token);
+                status.Report("FFmpeg " + asset.Version + ": using publisher's GitHub mirror.");
+                await InstallHelperAsync(directory, asset.DownloadUrl, null, "FFmpeg (GitHub)", true, status, token, asset.Sha256);
+                status.Report("FFmpeg GitHub archive SHA-256 verified and installed.");
+                return;
+            }
+            catch (WebException ex) { token.ThrowIfCancellationRequested(); status.Report("GitHub mirror unavailable: " + ex.Message); }
+            catch (TimeoutException ex) { token.ThrowIfCancellationRequested(); status.Report("GitHub mirror unavailable: " + ex.Message); }
+            catch (InvalidDataException ex) { token.ThrowIfCancellationRequested(); status.Report("GitHub mirror rejected: " + ex.Message); }
+
+            token.ThrowIfCancellationRequested();
+            status.Report("Falling back to FFmpeg publisher website (SHA-256 verification required).");
+            await InstallHelperAsync(directory, FFmpegZipUrl, FFmpegZipUrl + ".sha256", "FFmpeg (publisher website)", true, status, token);
         }
 
         public static Task EnsureDenoAsync(string directory, IProgress<string> status, CancellationToken token)
