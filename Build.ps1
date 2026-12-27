@@ -58,7 +58,7 @@ if ($Test -or $TestDenoInstall -or $TestFFmpegInstall -or $TestAppUpdate) {
         throw "WPF smoke test failed: $($Smoke.ExitCode)"
     }
     & (Join-Path $Root 'scripts\Test-AppIcon.ps1') -Executable $Exe
-    Write-Host 'Core, WPF and native icon smoke tests passed.' -ForegroundColor Green
+    Write-Host 'Core, WPF update dialog (Install now and Later), and native icon smoke tests passed.' -ForegroundColor Green
 }
 
 if ($Launch) { Start-Process -FilePath $Exe }

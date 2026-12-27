@@ -18,14 +18,15 @@ using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Arkadia Downloader")]
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.4.2.0")]
-[assembly: AssemblyFileVersion("0.4.2.0")]
+[assembly: AssemblyVersion("0.4.3.0")]
+[assembly: AssemblyFileVersion("0.4.3.0")]
 
 namespace Arkadia.Downloader
 {
@@ -59,6 +60,7 @@ namespace Arkadia.Downloader
                     window.Measure(new Size(1000, 750));
                     window.Arrange(new Rect(0, 0, 1000, 750));
                     window.UpdateLayout();
+                    AppUpdateNotice.Verify(window);
                     GC.KeepAlive(controller);
                     window.Close();
                     return 0;
@@ -155,6 +157,104 @@ namespace Arkadia.Downloader
         }
     }
 
+    // The verified update is announced in a real owned dialog that uses the
+    // same theme and native dark caption as the rest of the application.
+    internal sealed class AppUpdateNotice
+    {
+        private readonly Window dialog;
+        private readonly Button later, install;
+        private readonly NativeTitleBar titleBar;
+
+        internal AppUpdateNotice(Window owner, Version current, Version next)
+        {
+            dialog = new Window {
+                Title = "Arkadia Downloader — update available",
+                Owner = owner, Icon = owner.Icon, ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height,
+                Width = 470, Background = owner.Background, Foreground = owner.Foreground,
+                FontFamily = owner.FontFamily, FontSize = 13, UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            titleBar = new NativeTitleBar(dialog);
+            Brush muted = (Brush)owner.FindResource("Muted");
+            Brush accent = (Brush)owner.FindResource("Accent");
+            var content = new StackPanel { Margin = new Thickness(24) };
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 18) };
+            var logo = new Image { Source = owner.Icon, Width = 42, Height = 42, Margin = new Thickness(0, 0, 12, 0) };
+            header.Children.Add(logo);
+            var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titles.Children.Add(new TextBlock { Text = "Update available", FontSize = 22, FontWeight = FontWeights.SemiBold });
+            titles.Children.Add(new TextBlock {
+                Text = "Arkadia Downloader v" + next.ToString(3), Foreground = accent, Margin = new Thickness(0, 3, 0, 0)
+            });
+            header.Children.Add(titles);
+            content.Children.Add(header);
+            var versionBox = new Border {
+                Background = (Brush)owner.FindResource("Panel"), BorderBrush = (Brush)owner.FindResource("Line"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            var versions = new StackPanel();
+            versions.Children.Add(new TextBlock { Text = "Installed v" + current.ToString(3) + "  →  v" + next.ToString(3),
+                FontWeight = FontWeights.SemiBold, FontSize = 14 });
+            versions.Children.Add(new TextBlock { Text = "Downloaded and SHA-256 verified", Foreground = accent,
+                Margin = new Thickness(0, 6, 0, 0) });
+            versionBox.Child = versions;
+            content.Children.Add(versionBox);
+            content.Children.Add(new TextBlock {
+                Text = "Install the update now? Arkadia will close and Windows Installer will open. Your videos, tools and settings will be kept.",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10)
+            });
+            content.Children.Add(new TextBlock {
+                Text = "Releases are unsigned. Do not override Windows or antivirus warnings.",
+                TextWrapping = TextWrapping.Wrap, Foreground = muted, FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 20)
+            });
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            later = new Button {
+                Content = "Later", Style = (Style)owner.FindResource(typeof(Button)),
+                MinWidth = 96, Margin = new Thickness(0, 0, 10, 0), IsDefault = true
+            };
+            install = new Button {
+                Content = "Install now", Style = (Style)owner.FindResource("PrimaryButton"), MinWidth = 124
+            };
+            actions.Children.Add(later);
+            actions.Children.Add(install);
+            content.Children.Add(actions);
+            dialog.Content = content;
+            later.Click += delegate { dialog.DialogResult = false; };
+            install.Click += delegate { dialog.DialogResult = true; };
+            dialog.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.Key == Key.Escape) { e.Handled = true; dialog.DialogResult = false; }
+            };
+            dialog.Loaded += delegate { later.Focus(); };
+        }
+
+        internal bool Show()
+        {
+            return dialog.ShowDialog() == true;
+        }
+
+        internal static void Verify(Window owner)
+        {
+            // Exercise both real WPF button handlers in a modal window without
+            // touching the updater network, disk cache or installer.
+            foreach (bool accept in new[] { false, true })
+            {
+                var notice = new AppUpdateNotice(owner, new Version(0, 4, 2, 0), new Version(0, 4, 3, 0));
+                notice.dialog.Loaded += delegate {
+                    notice.dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate {
+                        notice.titleBar.Verify();
+                        (accept ? notice.install : notice.later).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }));
+                };
+                if (notice.Show() != accept)
+                    throw new InvalidOperationException("Update notification did not return the selected action.");
+            }
+        }
+    }
+
     public sealed class DownloadJob : INotifyPropertyChanged
     {
         private string displayName, state, detail;
@@ -208,7 +308,8 @@ namespace Arkadia.Downloader
         private readonly TextBlock appUpdateControl;
         private readonly Run appUpdateLabel;
         private readonly CancellationTokenSource appUpdateLifetime = new CancellationTokenSource();
-        private bool checkingAppUpdate;
+        private bool checkingAppUpdate, updatePromptQueued, promptingUpdate;
+        private Version promptedUpdateVersion;
         private AppUpdates.Ready readyUpdate;
         private CancellationTokenSource cancellation;
         public ObservableCollection<DownloadJob> Jobs { get; private set; }
@@ -237,10 +338,11 @@ namespace Arkadia.Downloader
                 appUpdateControl.Visibility = Visibility.Visible;
                 Find<Hyperlink>("AppUpdateLink").Click += async delegate
                 {
-                    if (readyUpdate != null) InstallAppUpdate();
+                    if (readyUpdate != null) ShowUpdatePrompt(true);
                     else await CheckAppUpdates();
                 };
                 window.Loaded += async delegate { await CheckAppUpdates(); };
+                window.Activated += delegate { QueueUpdatePrompt(); };
                 window.Closed += delegate { appUpdateLifetime.Cancel(); };
             }
 
@@ -273,7 +375,7 @@ namespace Arkadia.Downloader
             {
                 appUpdateLabel.Text = "Checking updates…";
                 var progress = new Progress<string>(message => {
-                    if (!appUpdateLifetime.IsCancellationRequested) appUpdateLabel.Text = message;
+                    if (checkingAppUpdate && readyUpdate == null && !appUpdateLifetime.IsCancellationRequested) appUpdateLabel.Text = message;
                 });
                 readyUpdate = await AppUpdates.CheckAndDownloadAsync(Assembly.GetExecutingAssembly().GetName().Version,
                     progress, appUpdateLifetime.Token);
@@ -282,7 +384,7 @@ namespace Arkadia.Downloader
                 else
                 {
                     appUpdateLabel.Text = "Install v" + readyUpdate.Release.Version.ToString(3);
-                    AppendLog("Verified app update downloaded: v" + readyUpdate.Release.Version.ToString(3) + ". Click the update link when ready.");
+                    AppendLog("Verified app update downloaded: v" + readyUpdate.Release.Version.ToString(3) + ". Waiting for user approval.");
                 }
             }
             catch (OperationCanceledException)
@@ -297,39 +399,59 @@ namespace Arkadia.Downloader
                     AppendLog("App update check failed: " + ex.Message);
                 }
             }
-            finally { checkingAppUpdate = false; }
+            finally { checkingAppUpdate = false; QueueUpdatePrompt(); }
         }
 
-        private void InstallAppUpdate()
+        private void QueueUpdatePrompt()
         {
+            if (updatePromptQueued || promptingUpdate || readyUpdate == null ||
+                appUpdateLifetime.IsCancellationRequested) return;
+            updatePromptQueued = true;
+            // Let the active UI event finish before opening an owned modal.
+            window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(delegate {
+                updatePromptQueued = false;
+                ShowUpdatePrompt(false);
+            }));
+        }
+
+        private void ShowUpdatePrompt(bool manual)
+        {
+            if (readyUpdate == null || promptingUpdate || appUpdateLifetime.IsCancellationRequested) return;
             if (busy)
             {
-                MessageBox.Show(window, "Finish your current downloads before installing the update.", "Arkadia Downloader");
+                if (manual)
+                    MessageBox.Show(window, "Finish your current downloads before installing the update.", "Arkadia Downloader");
                 return;
             }
-            if (readyUpdate == null) return;
+            Version next = readyUpdate.Release.Version;
+            if (!manual && !AppUpdates.ShouldNotify(next, promptedUpdateVersion, busy,
+                window.IsVisible && window.IsActive && window.WindowState != WindowState.Minimized)) return;
+            promptingUpdate = true;
+            promptedUpdateVersion = next;
             try
             {
                 if (!AppUpdates.VerifyFile(readyUpdate.Release, readyUpdate.Path))
                     throw new InvalidDataException("The downloaded update no longer matches its published SHA-256.");
-                if (MessageBox.Show(window,
-                    "Install Arkadia Downloader v" + readyUpdate.Release.Version.ToString(3) +
-                    "? Arkadia will close and Windows Installer will open. Your tools, videos and settings will be kept. " +
-                    "The current releases are unsigned; do not override security warnings.",
-                    "Arkadia Downloader update", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
-                    return;
-                // Recheck the exact bytes immediately before opening the standard MSI.
-                if (!AppUpdates.VerifyFile(readyUpdate.Release, readyUpdate.Path))
-                    throw new InvalidDataException("The downloaded update changed.");
-                Process.Start(new ProcessStartInfo { FileName = readyUpdate.Path, UseShellExecute = true });
-                window.Close();
+                var notice = new AppUpdateNotice(window, Assembly.GetExecutingAssembly().GetName().Version, next);
+                if (notice.Show())
+                {
+                    // Explicit Install now consent. Recheck the exact bytes
+                    // immediately before opening the standard MSI.
+                    if (!AppUpdates.VerifyFile(readyUpdate.Release, readyUpdate.Path))
+                        throw new InvalidDataException("The downloaded update changed.");
+                    Process.Start(new ProcessStartInfo { FileName = readyUpdate.Path, UseShellExecute = true });
+                    window.Close();
+                }
+                else AppendLog("App update deferred: v" + next.ToString(3) + ".");
             }
             catch (Exception ex)
             {
                 readyUpdate = null;
+                promptedUpdateVersion = null;
                 appUpdateLabel.Text = "Retry updates";
                 ShowError("Could not open the Arkadia update: " + ex.Message);
             }
+            finally { promptingUpdate = false; }
         }
 
         private T Find<T>(string name) where T : class
@@ -461,7 +583,7 @@ namespace Arkadia.Downloader
             download.IsEnabled = updateEngine.IsEnabled = paste.IsEnabled = clearInput.IsEnabled = browse.IsEnabled = !value;
             urlInput.IsReadOnly = value;
             cancel.IsEnabled = value && canCancel;
-            if (!value) cancellation = null;
+            if (!value) { cancellation = null; QueueUpdatePrompt(); }
         }
 
         private async Task EnsureEngine(bool force)

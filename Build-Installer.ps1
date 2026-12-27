@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.4.2',
+    [string]$Version = '0.4.3',
     [string]$Executable = (Join-Path $PSScriptRoot 'dist\Arkadia Downloader.exe'),
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist\installer')
 )

@@ -159,7 +159,7 @@
         <TextBlock x:Name="AppUpdateControl" Visibility="Collapsed" FontSize="11" Margin="0,0,14,0">
           <Hyperlink x:Name="AppUpdateLink" Foreground="{StaticResource Accent}" ToolTip="Check or install Arkadia Downloader updates"><Run x:Name="AppUpdateLabel" Text="Check updates"/></Hyperlink>
         </TextBlock>
-        <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Text="v0.4.2"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Text="v0.4.3"/>
       </StackPanel>
     </Grid>
   </Grid>

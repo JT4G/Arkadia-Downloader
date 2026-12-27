@@ -36,6 +36,13 @@ namespace Arkadia.Downloader
             public string Path;
         }
 
+        // Surface each verified release once per app session, without
+        // interrupting downloads or stealing focus from another application.
+        internal static bool ShouldNotify(Version ready, Version prompted, bool busy, bool active)
+        {
+            return ready != null && ready != prompted && !busy && active;
+        }
+
         internal static bool IsInstalled(string directory)
         {
             try

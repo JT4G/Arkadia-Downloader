@@ -270,6 +270,33 @@ internal class CoreTests
         string unavailableInline = inlinePost.Replace("\"code\":\"Linked456\"", "\"code\":\"Linked456\",\"text_post_app_info\":{\"is_post_unavailable\":true}");
         Assert(ThreadsResolver.ParsePost(canonical, prefix + unavailableInline + suffix) == null, "Reject explicitly unavailable inline attachment");
         Console.WriteLine("Threads linked inline media fixtures passed (quality, post identity, CDN allowlist and unrelated-video rejection).");
+        // The public post DhbZjxCCAcu exposed three variants through
+        // text_post_app_info.share_info.quoted_attachment_post, not video_versions.
+        string quote = inline.Replace("\"Linked456\"", "\"Quoted789\"");
+        string quotePost = "{\"code\":\"AbC123\",\"media_type\":19,\"video_versions\":null,\"carousel_media\":null," +
+            "\"user\":{\"username\":\"example\"},\"text_post_app_info\":{\"share_info\":{\"quoted_attachment_post\":" + quote + "}}}";
+        result = ThreadsResolver.ParsePost(canonical, prefix + "{\"items\":[" + unrelated + "," + quotePost + "]}" + suffix);
+        Assert(result != null && result.QuotedAttachment && !result.LinkedInline && result.Url == best &&
+            result.Width == 1080 && result.Height == 1920 && result.PostId == "AbC123" && result.Username == "example",
+            "Explicit quoted video, best variant and original post identity");
+        string ownAndQuote = post.Substring(0, post.Length - 1) +
+            ",\"text_post_app_info\":{\"share_info\":{\"quoted_attachment_post\":" +
+            quote.Replace(best, "https://video.fbcdn.net/quote-only.mp4") + "}}}";
+        result = ThreadsResolver.ParsePost(canonical, prefix + ownAndQuote + suffix);
+        Assert(result != null && !result.QuotedAttachment && result.Url == best, "Own video preferred over quote");
+        string inlineAndQuote = inlinePost.Substring(0, inlinePost.Length - 2) +
+            ",\"share_info\":{\"quoted_attachment_post\":" + quote + "}}}";
+        result = ThreadsResolver.ParsePost(canonical, prefix + inlineAndQuote + suffix);
+        Assert(result != null && result.LinkedInline && !result.QuotedAttachment, "Inline video preferred over quote");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + quotePost.Replace("quoted_attachment_post", "recommended_post") + suffix) == null,
+            "Reject unrelated nested attachment");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + quotePost.Replace("\"AbC123\"", "\"OtherPost\"") + suffix) == null,
+            "Reject quoted video in a different post");
+        string unsafeQuote = quotePost.Replace("https://video.fbcdn.net/", "https://evil.test/").Replace(best, "https://evil.test/unsafe.mp4");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unsafeQuote + suffix) == null, "Reject quoted non-Meta CDN URLs");
+        string unavailableQuote = quotePost.Replace("\"code\":\"Quoted789\"", "\"code\":\"Quoted789\",\"text_post_app_info\":{\"is_post_unavailable\":true}");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unavailableQuote + suffix) == null, "Reject unavailable quoted attachment");
+        Console.WriteLine("Threads quoted attachment fixtures passed (quality, precedence, exact identity and CDN safety).");
         string og = "<meta property=\"og:video:secure_url\" content=\"" + best + "\"><meta property=\"og:video:type\" content=\"video/mp4\">";
         Assert(ThreadsResolver.ParsePost(canonical, meta + og).Url == best, "Exact Open Graph direct video");
         Assert(ThreadsResolver.ParsePost(canonical, og) == null, "Reject unbound Open Graph video");
@@ -287,9 +314,9 @@ internal class CoreTests
         // public latest release, without credentials or executing the installer.
         using (var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4)))
         {
-            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 4, 1, 0),
+            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 4, 2, 0),
                 new ConsoleStatus(), deadline.Token);
-            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 2, 0) &&
+            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 3, 0) &&
                 AppUpdates.VerifyFile(ready.Release, ready.Path), "Live public installer download and SHA-256");
             Console.WriteLine("Live anonymous Arkadia update download passed: v" + ready.Release.Version.ToString(3) +
                 ", " + ready.Release.Size + " bytes, SHA-256 " + ready.Release.Sha256);
@@ -298,6 +325,15 @@ internal class CoreTests
 
     private static void TestAppUpdates()
     {
+        var notificationVersion = new Version(0, 4, 3, 0);
+        Assert(AppUpdates.ShouldNotify(notificationVersion, null, false, true), "Prompt on active startup when verified");
+        Assert(!AppUpdates.ShouldNotify(notificationVersion, null, true, true), "Defer while downloading");
+        Assert(!AppUpdates.ShouldNotify(notificationVersion, null, false, false), "Defer while inactive or minimized");
+        Assert(!AppUpdates.ShouldNotify(notificationVersion, notificationVersion, false, true), "Later suppresses repeated automatic prompt this session");
+        Assert(AppUpdates.ShouldNotify(notificationVersion, new Version(0, 4, 2, 0), false, true), "Distinct release may prompt");
+        Assert(!AppUpdates.ShouldNotify(null, null, false, true), "Never prompt without verified update");
+        Console.WriteLine("Update notification lifecycle fixtures passed.");
+
         const string tag = "v0.4.1";
         const string asset = AppUpdates.AssetName;
         const string url = "https://github.com/JT4G/Arkadia-Downloader/releases/download/v0.4.1/" + asset;
