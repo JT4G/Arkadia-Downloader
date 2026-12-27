@@ -73,13 +73,8 @@
     <Grid Grid.Row="0" Margin="0,0,0,19">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal">
-        <Border Width="48" Height="48" CornerRadius="12" Background="#163A3B" VerticalAlignment="Top" Margin="0,1,14,0">
-          <Viewbox Margin="11">
-            <Canvas Width="32" Height="32">
-              <Path Stroke="#46D3BC" StrokeThickness="2.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M16,3 L16,20 M9,13 L16,20 L23,13 M5,21 L5,28 L27,28 L27,21"/>
-            </Canvas>
-          </Viewbox>
-        </Border>
+        <Image x:Name="BrandLogo" Width="48" Height="48" VerticalAlignment="Top"
+               Margin="0,1,14,0" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
         <StackPanel>
           <TextBlock FontSize="27" FontWeight="SemiBold" Text="Arkadia Downloader"/>
           <TextBlock Text="TikTok, YouTube, X and Threads video downloads." Foreground="{StaticResource Muted}" Margin="1,3,0,0"/>
@@ -164,7 +159,7 @@
         <TextBlock x:Name="AppUpdateControl" Visibility="Collapsed" FontSize="11" Margin="0,0,14,0">
           <Hyperlink x:Name="AppUpdateLink" Foreground="{StaticResource Accent}" ToolTip="Check or install Arkadia Downloader updates"><Run x:Name="AppUpdateLabel" Text="Check updates"/></Hyperlink>
         </TextBlock>
-        <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Text="v0.4.0"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Text="v0.4.1"/>
       </StackPanel>
     </Grid>
   </Grid>

@@ -29,6 +29,8 @@ $References = @('System.dll', 'System.Core.dll', 'System.Web.Extensions.dll', 'S
     ForEach-Object { '/reference:' + (Find-FrameworkAssembly $_) }
 $Common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:4')
 $AppArgs = $Common + @('/target:winexe', "/out:$Exe",
+    ("/win32icon:" + (Join-Path $Root 'assets\Arkadia.ico')),
+    ("/resource:" + (Join-Path $Root 'assets\Arkadia.png') + ',Arkadia.Brand.png'),
     ("/win32manifest:" + (Join-Path $Root 'src\app.manifest')),
     ("/resource:" + (Join-Path $Root 'src\MainWindow.xaml') + ',Arkadia.MainWindow.xaml')) +
     @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'src\Threads.cs'), (Join-Path $Root 'src\Updates.cs'), (Join-Path $Root 'src\Program.cs'))
@@ -55,7 +57,8 @@ if ($Test -or $TestDenoInstall -or $TestFFmpegInstall -or $TestAppUpdate) {
         if (Test-Path -LiteralPath $Log) { Get-Content -LiteralPath $Log }
         throw "WPF smoke test failed: $($Smoke.ExitCode)"
     }
-    Write-Host 'Core and WPF smoke tests passed.' -ForegroundColor Green
+    & (Join-Path $Root 'scripts\Test-AppIcon.ps1') -Executable $Exe
+    Write-Host 'Core, WPF and native icon smoke tests passed.' -ForegroundColor Green
 }
 
 if ($Launch) { Start-Process -FilePath $Exe }

@@ -17,14 +17,15 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Arkadia Downloader")]
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
+[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyFileVersion("0.4.1.0")]
 
 namespace Arkadia.Downloader
 {
@@ -39,6 +40,13 @@ namespace Arkadia.Downloader
                 Window window;
                 using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Arkadia.MainWindow.xaml"))
                     window = (Window)XamlReader.Load(stream);
+                BitmapFrame brand;
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Arkadia.Brand.png"))
+                    brand = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                if (brand.PixelWidth != 256 || brand.PixelHeight != 256)
+                    throw new InvalidDataException("The embedded Arkadia artwork is invalid.");
+                window.Icon = brand;
+                ((Image)window.FindName("BrandLogo")).Source = brand;
                 NativeTitleBar titleBar = new NativeTitleBar(window);
                 bool smokeTest = args.Length > 0 && args[0] == "--smoke-test";
                 Controller controller = new Controller(window, smokeTest);

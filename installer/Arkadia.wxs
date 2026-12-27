@@ -8,7 +8,25 @@
     <MediaTemplate EmbedCab="yes"/>
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of Arkadia Downloader is already installed."/>
+    <Icon Id="ArkadiaIcon.ico" SourceFile="$(var.AppIcon)"/>
+    <Property Id="ARPPRODUCTICON" Value="ArkadiaIcon.ico"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="ExistingInstallFolder" Root="HKCU" Key="Software\JT4G\Arkadia Downloader"
+                      Name="InstallDirectory" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="DESKTOP_SHORTCUT" Secure="yes">
+      <RegistrySearch Id="ExistingDesktopOption" Root="HKCU" Key="Software\JT4G\Arkadia Downloader"
+                      Name="DesktopShortcut" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER"/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Thank you for installing Arkadia Downloader by JT4G."/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Arkadia Downloader"/>
+    <Property Id="WixShellExecTarget" Value="[#ArkadiaExe]"/>
+    <CustomAction Id="LaunchArkadia" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore"/>
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)"/>
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)"/>
+    <UIRef Id="ArkadiaSetupUI"/>
     <Property Id="ARPURLINFOABOUT" Value="https://jt4g.com"/>
     <Property Id="ARPHELPLINK" Value="https://github.com/JT4G/Arkadia-Downloader/issues"/>
     <Property Id="ARPCOMMENTS" Value="TikTok, YouTube, X and Threads video downloader."/>
@@ -27,11 +45,20 @@
           </Directory>
         </Directory>
       </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="{C9396984-5B2D-405C-BF56-F9D44DF9A09A}" Win64="yes">
+          <Condition>DESKTOP_SHORTCUT = "1"</Condition>
+          <Shortcut Id="DesktopLink" Name="Arkadia Downloader" Target="[INSTALLFOLDER]Arkadia Downloader.exe"
+                    WorkingDirectory="INSTALLFOLDER" Icon="ArkadiaIcon.ico" IconIndex="0"/>
+          <RegistryValue Root="HKCU" Key="Software\JT4G\Arkadia Downloader" Name="DesktopShortcut"
+                         Type="string" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
       <Directory Id="ProgramMenuFolder">
         <Directory Id="ArkadiaMenu" Name="Arkadia Downloader">
           <Component Id="Shortcut" Guid="{A9C20644-5E5F-47C9-85A0-4CE990416B24}" Win64="yes">
             <Shortcut Id="StartMenuShortcut" Name="Arkadia Downloader" Target="[INSTALLFOLDER]Arkadia Downloader.exe"
-                      WorkingDirectory="INSTALLFOLDER"/>
+                      WorkingDirectory="INSTALLFOLDER" Icon="ArkadiaIcon.ico" IconIndex="0"/>
             <RemoveFolder Id="RemoveMenu" On="uninstall"/>
             <RegistryValue Root="HKCU" Key="Software\JT4G\Arkadia Downloader"
                            Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes"/>
@@ -42,6 +69,7 @@
     <Feature Id="MainFeature" Title="Arkadia Downloader" Level="1">
       <ComponentRef Id="Application"/>
       <ComponentRef Id="Shortcut"/>
+      <ComponentRef Id="DesktopShortcut"/>
     </Feature>
   </Product>
 </Wix>

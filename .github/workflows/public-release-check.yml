@@ -1,9 +1,6 @@
 name: Verify public release downloads
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/public-release-check.yml
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

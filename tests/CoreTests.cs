@@ -260,9 +260,9 @@ internal class CoreTests
         // public latest release, without credentials or executing the installer.
         using (var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4)))
         {
-            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 3, 99, 0),
+            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 4, 0, 0),
                 new ConsoleStatus(), deadline.Token);
-            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 0, 0) &&
+            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 1, 0) &&
                 AppUpdates.VerifyFile(ready.Release, ready.Path), "Live public installer download and SHA-256");
             Console.WriteLine("Live anonymous Arkadia update download passed: v" + ready.Release.Version.ToString(3) +
                 ", " + ready.Release.Size + " bytes, SHA-256 " + ready.Release.Sha256);

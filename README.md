@@ -1,13 +1,13 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.0**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.1**.
 
 ## Download for Windows
 
 [**Latest public release**](https://github.com/JT4G/Arkadia-Downloader/releases/latest)
 
 - **Arkadia-Downloader.exe** — standalone portable Windows x64 application. Keep it in a writable folder with its `tools` folder.
-- **Arkadia-Downloader-Setup-x64.msi** — per-user Windows installer. Open it to install Arkadia Downloader under your local app-data Programs folder and add a Start menu shortcut. No administrator privileges are required for a normal per-user installation. Uninstall via Windows Settings; existing downloads, helper tools and folder preferences are not deleted.
+- **Arkadia-Downloader-Setup-x64.msi** — per-user Windows installer. Open it to start a guided setup. Choose the installation folder (the default is your local app-data Programs folder), optionally create a desktop shortcut, confirm installation and choose whether to launch Arkadia when setup finishes. A Start menu shortcut is always included. Reopen the same MSI to repair or uninstall the existing installation; upgrades retain the registered install folder and existing shortcut preference. No administrator privileges are required for a normal per-user installation. Uninstall via Windows Settings; existing downloads, helper tools and folder preferences are not deleted.
 - **SHA256SUMS.txt**, **SECURITY-REPORT-EXE.json** and **SECURITY-REPORT-MSI.json** — checksums and the security reports for the exact published packages.
 
 Installed copies automatically check the public GitHub stable release on startup. A newer installer is downloaded only from this repository's release assets and accepted only when its size and SHA-256 match GitHub's release metadata. A footer link lets you install the verified update when ready, or retry a failed check. Arkadia never installs an update silently, runs a background service, requests an update token or changes antivirus settings. Portable copies do not perform automatic update checks. Releases are currently unsigned; a clean scan and checksum do not guarantee safety or replace publisher signing. Do not override security warnings.
@@ -87,7 +87,7 @@ Run `pwsh -NoProfile -File .\Build.ps1 -Test -TestFFmpegInstall` to verify the r
 
 ## Public release workflow
 
-Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.0:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
+Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.1:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
 
 ## Release verification
 
