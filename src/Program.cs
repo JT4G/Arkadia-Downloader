@@ -23,8 +23,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.3.6.0")]
-[assembly: AssemblyFileVersion("0.3.6.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 
 namespace Arkadia.Downloader
 {
@@ -40,8 +40,9 @@ namespace Arkadia.Downloader
                 using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Arkadia.MainWindow.xaml"))
                     window = (Window)XamlReader.Load(stream);
                 NativeTitleBar titleBar = new NativeTitleBar(window);
-                Controller controller = new Controller(window);
-                if (args.Length > 0 && args[0] == "--smoke-test")
+                bool smokeTest = args.Length > 0 && args[0] == "--smoke-test";
+                Controller controller = new Controller(window, smokeTest);
+                if (smokeTest)
                 {
                     // Create the actual HWND (without showing the window) to exercise
                     // SourceInitialized and the native caption attributes as well as XAML.
@@ -196,10 +197,15 @@ namespace Arkadia.Downloader
         private readonly string enginePath, settingsPath;
         private readonly StringBuilder log = new StringBuilder();
         private bool busy;
+        private readonly TextBlock appUpdateControl;
+        private readonly Run appUpdateLabel;
+        private readonly CancellationTokenSource appUpdateLifetime = new CancellationTokenSource();
+        private bool checkingAppUpdate;
+        private AppUpdates.Ready readyUpdate;
         private CancellationTokenSource cancellation;
         public ObservableCollection<DownloadJob> Jobs { get; private set; }
 
-        public Controller(Window root)
+        public Controller(Window root, bool smokeTest = false)
         {
             window = root;
             Jobs = new ObservableCollection<DownloadJob>();
@@ -215,6 +221,20 @@ namespace Arkadia.Downloader
             string appDirectory = AppDomain.CurrentDomain.BaseDirectory;
             enginePath = Path.Combine(appDirectory, "tools", "yt-dlp.exe");
             settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Arkadia Downloader", "download-folder.txt");
+
+            appUpdateControl = Find<TextBlock>("AppUpdateControl");
+            appUpdateLabel = Find<Run>("AppUpdateLabel");
+            if (!smokeTest && AppUpdates.IsInstalled(appDirectory))
+            {
+                appUpdateControl.Visibility = Visibility.Visible;
+                Find<Hyperlink>("AppUpdateLink").Click += async delegate
+                {
+                    if (readyUpdate != null) InstallAppUpdate();
+                    else await CheckAppUpdates();
+                };
+                window.Loaded += async delegate { await CheckAppUpdates(); };
+                window.Closed += delegate { appUpdateLifetime.Cancel(); };
+            }
 
             folderInput.Text = LoadFolder();
             UpdateEngineUI();
@@ -235,6 +255,73 @@ namespace Arkadia.Downloader
                 try { Process.Start(new ProcessStartInfo { FileName = "https://jt4g.com", UseShellExecute = true }); }
                 catch (Exception ex) { ShowError("Could not open JT4G website: " + ex.Message); }
             };
+        }
+
+        private async Task CheckAppUpdates()
+        {
+            if (checkingAppUpdate || readyUpdate != null || appUpdateLifetime.IsCancellationRequested) return;
+            checkingAppUpdate = true;
+            try
+            {
+                appUpdateLabel.Text = "Checking updates…";
+                var progress = new Progress<string>(message => {
+                    if (!appUpdateLifetime.IsCancellationRequested) appUpdateLabel.Text = message;
+                });
+                readyUpdate = await AppUpdates.CheckAndDownloadAsync(Assembly.GetExecutingAssembly().GetName().Version,
+                    progress, appUpdateLifetime.Token);
+                if (appUpdateLifetime.IsCancellationRequested) return;
+                if (readyUpdate == null) appUpdateLabel.Text = "Up to date";
+                else
+                {
+                    appUpdateLabel.Text = "Install v" + readyUpdate.Release.Version.ToString(3);
+                    AppendLog("Verified app update downloaded: v" + readyUpdate.Release.Version.ToString(3) + ". Click the update link when ready.");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (!appUpdateLifetime.IsCancellationRequested) appUpdateLabel.Text = "Retry updates";
+            }
+            catch (Exception ex)
+            {
+                if (!appUpdateLifetime.IsCancellationRequested)
+                {
+                    appUpdateLabel.Text = "Retry updates";
+                    AppendLog("App update check failed: " + ex.Message);
+                }
+            }
+            finally { checkingAppUpdate = false; }
+        }
+
+        private void InstallAppUpdate()
+        {
+            if (busy)
+            {
+                MessageBox.Show(window, "Finish your current downloads before installing the update.", "Arkadia Downloader");
+                return;
+            }
+            if (readyUpdate == null) return;
+            try
+            {
+                if (!AppUpdates.VerifyFile(readyUpdate.Release, readyUpdate.Path))
+                    throw new InvalidDataException("The downloaded update no longer matches its published SHA-256.");
+                if (MessageBox.Show(window,
+                    "Install Arkadia Downloader v" + readyUpdate.Release.Version.ToString(3) +
+                    "? Arkadia will close and Windows Installer will open. Your tools, videos and settings will be kept. " +
+                    "The current releases are unsigned; do not override security warnings.",
+                    "Arkadia Downloader update", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    return;
+                // Recheck the exact bytes immediately before opening the standard MSI.
+                if (!AppUpdates.VerifyFile(readyUpdate.Release, readyUpdate.Path))
+                    throw new InvalidDataException("The downloaded update changed.");
+                Process.Start(new ProcessStartInfo { FileName = readyUpdate.Path, UseShellExecute = true });
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                readyUpdate = null;
+                appUpdateLabel.Text = "Retry updates";
+                ShowError("Could not open the Arkadia update: " + ex.Message);
+            }
         }
 
         private T Find<T>(string name) where T : class

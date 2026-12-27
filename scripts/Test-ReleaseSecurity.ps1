@@ -12,7 +12,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'Release verification requires Windows and
 # Fail closed: never overwrite a previous verified distribution or reuse its report.
 if (Test-Path -LiteralPath $OutputDirectory) { throw "Release output already exists: $OutputDirectory. Use a fresh output directory." }
 $Source = Get-Item -LiteralPath $Executable
-if ($Source.PSIsContainer -or $Source.Extension -ne '.exe') { throw 'Expected a Windows executable.' }
+if ($Source.PSIsContainer -or $Source.Extension -notin @('.exe', '.msi')) { throw 'Expected a Windows executable or MSI installer.' }
 $ReleaseDirectory = New-Item -ItemType Directory -Path $OutputDirectory
 $ReleaseExe = Join-Path $ReleaseDirectory.FullName $Source.Name
 Copy-Item -LiteralPath $Source.FullName -Destination $ReleaseExe
@@ -22,7 +22,7 @@ $Signature = Get-AuthenticodeSignature -LiteralPath $ReleaseExe
 if ($ExpectedSignerThumbprint) { $RequireSignature = $true }
 if ($Signature.Status -eq 'NotSigned') {
     if ($RequireSignature) { throw 'An Authenticode signature is required for this release.' }
-    Write-Host 'Authenticode: unsigned development build (no publisher certificate configured).'
+    Write-Host 'Authenticode: unsigned build (no publisher certificate configured).'
 }
 elseif ($Signature.Status -eq 'Valid') {
     if (-not $Signature.TimeStamperCertificate) { throw 'Signed release has no trusted timestamp.' }

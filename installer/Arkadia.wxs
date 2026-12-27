@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Arkadia Downloader" Language="1033"
+           Version="$(var.AppVersion)" Manufacturer="JT4G"
+           UpgradeCode="{977BB021-BC01-4FD9-9899-D87C7CE135CF}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Description="Arkadia Downloader for Windows x64"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of Arkadia Downloader is already installed."/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://jt4g.com"/>
+    <Property Id="ARPHELPLINK" Value="https://github.com/JT4G/Arkadia-Downloader/issues"/>
+    <Property Id="ARPCOMMENTS" Value="TikTok, YouTube, X and Threads video downloader."/>
+    <Condition Message="Arkadia Downloader requires 64-bit Windows.">VersionNT64</Condition>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="Arkadia Downloader">
+            <Component Id="Application" Guid="{9401FE51-E774-4CFA-9A66-2CFE211AC685}" Win64="yes">
+              <File Id="ArkadiaExe" Name="Arkadia Downloader.exe" Source="$(var.AppExe)" KeyPath="no"/>
+              <RegistryValue Root="HKCU" Key="Software\JT4G\Arkadia Downloader"
+                             Name="InstallDirectory" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes"/>
+              <RemoveFolder Id="RemoveInstallFolder" On="uninstall"/>
+              <RemoveFolder Id="RemoveEmptyLocalPrograms" Directory="LocalPrograms" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ArkadiaMenu" Name="Arkadia Downloader">
+          <Component Id="Shortcut" Guid="{A9C20644-5E5F-47C9-85A0-4CE990416B24}" Win64="yes">
+            <Shortcut Id="StartMenuShortcut" Name="Arkadia Downloader" Target="[INSTALLFOLDER]Arkadia Downloader.exe"
+                      WorkingDirectory="INSTALLFOLDER"/>
+            <RemoveFolder Id="RemoveMenu" On="uninstall"/>
+            <RegistryValue Root="HKCU" Key="Software\JT4G\Arkadia Downloader"
+                           Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="MainFeature" Title="Arkadia Downloader" Level="1">
+      <ComponentRef Id="Application"/>
+      <ComponentRef Id="Shortcut"/>
+    </Feature>
+  </Product>
+</Wix>

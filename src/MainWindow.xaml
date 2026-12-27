@@ -160,7 +160,12 @@
       <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="1" Margin="12,0,18,0">
         <Run Text="Created by JT4G  •  "/><Hyperlink x:Name="CreatorLink" NavigateUri="https://jt4g.com" Foreground="{StaticResource Accent}" ToolTip="Open https://jt4g.com">jt4g.com</Hyperlink>
       </TextBlock>
-      <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="2" Text="v0.3.6"/>
+      <StackPanel Grid.Column="2" Orientation="Horizontal">
+        <TextBlock x:Name="AppUpdateControl" Visibility="Collapsed" FontSize="11" Margin="0,0,14,0">
+          <Hyperlink x:Name="AppUpdateLink" Foreground="{StaticResource Accent}" ToolTip="Check or install Arkadia Downloader updates"><Run x:Name="AppUpdateLabel" Text="Check updates"/></Hyperlink>
+        </TextBlock>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Text="v0.4.0"/>
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

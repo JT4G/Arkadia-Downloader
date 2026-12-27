@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the verified public release (never overwrite an existing release)'
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -16,13 +22,82 @@ jobs:
       - name: Build and test
         shell: powershell
         run: .\Build.ps1 -Test -TestDenoInstall -TestFFmpegInstall
-      - name: Scan and verify distributable
+      - name: Build installer, scan both distributions and test MSI
         shell: powershell
-        run: .\scripts\Test-ReleaseSecurity.ps1
-      - name: Upload verified Windows executable
+        run: .\scripts\Prepare-PublicRelease.ps1
+      - name: Upload verified Windows distributions
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Arkadia-Downloader-v0.3.6-windows-x64
+          name: Arkadia-Downloader-v0.4.0-windows-x64
           path: dist/release/
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v0.4.0:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Arkadia-Downloader-v0.4.0-windows-x64
+          path: release
+      - name: Publish verified GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v0.4.0'
+          $repo = $env:GITHUB_REPOSITORY
+          $assets = @('Arkadia-Downloader.exe', 'Arkadia-Downloader-Setup-x64.msi', 'SHA256SUMS.txt', 'SECURITY-REPORT-EXE.json', 'SECURITY-REPORT-MSI.json')
+          foreach ($asset in $assets) {
+              if (!(Test-Path -LiteralPath "release/$asset" -PathType Leaf)) { throw "Missing verified asset: $asset" }
+          }
+          $checksums = @(Get-Content -LiteralPath 'release/SHA256SUMS.txt')
+          if ($checksums.Count -ne 2) { throw 'Invalid release checksum list.' }
+          $seen = @{}
+          foreach ($line in $checksums) {
+              if ($line -notmatch '^([a-f0-9]{64})  (Arkadia-Downloader.exe|Arkadia-Downloader-Setup-x64.msi)$') { throw 'Invalid release checksum.' }
+              $hash = $Matches[1]; $name = $Matches[2]
+              if ($seen.ContainsKey($name)) { throw 'Duplicate release checksum.' }
+              $seen[$name] = $hash
+              if ((Get-FileHash -LiteralPath "release/$name").Hash.ToLowerInvariant() -cne $hash) { throw "Artifact hash mismatch: $name" }
+          }
+          foreach ($kind in @('EXE','MSI')) {
+              $report = Get-Content -Raw "release/SECURITY-REPORT-$kind.json" | ConvertFrom-Json
+              if ($report.source_commit -ne $env:GITHUB_SHA -or $report.scan_exit_code -ne 0 -or
+                  $report.sha256 -ne $seen[$report.file]) { throw "Invalid security report: $kind" }
+          }
+          # Never overwrite a published release, retag a version, or publish a
+          # partial draft. An interrupted upload requires explicit review.
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists. Refusing to overwrite it." }
+          gh api "repos/$repo/git/ref/tags/$tag" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists. Refusing to reuse it." }
+          $notes = @"
+          First public Arkadia Downloader release by JT4G.
+
+          - Windows x64 portable EXE and per-user MSI installer.
+          - TikTok, YouTube, X and Threads with best available source quality and compatible H.264/AAC MP4 output.
+          - Native dark Windows 11 title bar.
+          - Installed copies automatically check for and download verified updates; installation requires your approval.
+          - Both packages passed Windows tests, Microsoft Defender scans and SHA-256 verification.
+
+          Builds are currently unsigned. Do not override Windows or antivirus warnings. Download only videos you own or have permission to save.
+          "@
+          $paths = $assets | ForEach-Object { "release/$_" }
+          gh release create $tag @paths --repo $repo --target $env:GITHUB_SHA --title "Arkadia Downloader $tag" --notes $notes --draft
+          if ($LASTEXITCODE -ne 0) { throw 'Draft creation or asset upload failed.' }
+          $draft = gh release view $tag --repo $repo --json isDraft,tagName,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft -or $draft.tagName -ne $tag -or $draft.assets.Count -ne $assets.Count) { throw 'Release draft is incomplete.' }
+          foreach ($asset in $assets) {
+              if (!($draft.assets | Where-Object { $_.name -ceq $asset -and $_.size -eq (Get-Item -LiteralPath "release/$asset").Length })) { throw "Draft asset mismatch: $asset" }
+          }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Public release publication failed.' }
+          gh release view $tag --repo $repo --json url,isDraft,tagName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify published release.' }
+          $latest = gh api "repos/$repo/releases/latest" --jq '.tag_name'
+          if ($LASTEXITCODE -ne 0 -or $latest -ne $tag) { throw 'Latest public release could not be verified.' }

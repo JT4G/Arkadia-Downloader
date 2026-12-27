@@ -253,11 +253,58 @@ internal class CoreTests
         Console.WriteLine("Threads link, public metadata, quality, filename and CDN safety fixtures passed.");
     }
 
+    private static void TestAppUpdates()
+    {
+        const string tag = "v0.4.1";
+        const string asset = AppUpdates.AssetName;
+        const string url = "https://github.com/JT4G/Arkadia-Downloader/releases/download/v0.4.1/" + asset;
+        string file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "Synthetic installer verification fixture");
+            string digest = Engine.Sha256(file);
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string response = json.Serialize(new {
+                tag_name = tag, draft = false, prerelease = false,
+                assets = new[] { new { name = asset, browser_download_url = url, digest = "sha256:" + digest,
+                    size = new FileInfo(file).Length, state = "uploaded" } }
+            });
+            AppUpdates.Release found = AppUpdates.ParseLatest(response, new Version(0, 4, 0, 0));
+            Assert(found != null && found.Version == new Version(0, 4, 1, 0) &&
+                found.Sha256 == digest && AppUpdates.VerifyFile(found, file), "Stable update and exact hash verification");
+            Assert(AppUpdates.ParseLatest(response, new Version(0, 4, 1, 0)) == null, "No reinstall");
+            Assert(AppUpdates.ParseLatest(response, new Version(0, 5, 0, 0)) == null, "No downgrade");
+            foreach (string bad in new[] { response.Replace("\"draft\":false", "\"draft\":true"),
+                response.Replace("\"prerelease\":false", "\"prerelease\":true"), response.Replace(tag, tag + "-beta"),
+                response.Replace("sha256:" + digest, "invalid"), response.Replace("github.com/JT4G", "github.com/Other"),
+                response.Replace("\"uploaded\"", "\"new\"") })
+            {
+                bool rejected = false;
+                try { AppUpdates.ParseLatest(bad, new Version(0, 4, 0, 0)); }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Reject unverified, unrelated or unstable release");
+            }
+            Assert(AppUpdates.IsReleaseAssetHost(new Uri(url)) &&
+                AppUpdates.IsReleaseAssetHost(new Uri("https://release-assets.githubusercontent.com/fixture")), "Approved update hosts");
+            foreach (string bad in new[] { "http://release-assets.githubusercontent.com/file",
+                "https://release-assets.githubusercontent.com.evil.test/file",
+                "https://github.com/Other/Arkadia-Downloader/releases/download/v0.4.1/" + asset,
+                "https://github.com/JT4G/Arkadia-Downloader/releases/download/v0.4.1/evil.exe",
+                "https://user@objects.githubusercontent.com/file" })
+                Assert(!AppUpdates.IsReleaseAssetHost(new Uri(bad)), "Reject untrusted installer URL");
+            File.AppendAllText(file, "changed");
+            Assert(!AppUpdates.VerifyFile(found, file), "Reject changed installer");
+            Console.WriteLine("App update version, stable release metadata, trusted hosts and SHA-256 verification fixtures passed.");
+        }
+        finally { File.Delete(file); }
+    }
+
     private static async Task Run(string fake)
     {
         Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", null);
         TestMirrorMetadata();
         TestThreads();
+        TestAppUpdates();
         string url;
         Assert(VideoLinks.TryNormalize("https://www.tiktok.com/@test/video/100?foo=bar", out url) &&
             url == "https://www.tiktok.com/@test/video/100", "Full video normalization");
