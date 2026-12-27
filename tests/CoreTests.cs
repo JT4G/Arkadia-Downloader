@@ -265,7 +265,7 @@ internal class CoreTests
         Assert(ThreadsResolver.ParsePost(canonical, prefix + unrelatedQuote + suffix) == null, "Do not recursively grab quoted videos");
         string unrelatedInline = inlinePost.Replace("\"AbC123\"", "\"DifferentPost\"");
         Assert(ThreadsResolver.ParsePost(canonical, prefix + unrelatedInline + suffix) == null, "Never use another post's inline video");
-        string unsafeInline = inlinePost.Replace("https://video.fbcdn.net/", "https://evil.test/");
+        string unsafeInline = inlinePost.Replace("https://video.fbcdn.net/", "https://evil.test/").Replace(best, "https://evil.test/unsafe.mp4");
         Assert(ThreadsResolver.ParsePost(canonical, prefix + unsafeInline + suffix) == null, "Reject inline non-Meta CDN URLs");
         string unavailableInline = inlinePost.Replace("\"code\":\"Linked456\"", "\"code\":\"Linked456\",\"text_post_app_info\":{\"is_post_unavailable\":true}");
         Assert(ThreadsResolver.ParsePost(canonical, prefix + unavailableInline + suffix) == null, "Reject explicitly unavailable inline attachment");
