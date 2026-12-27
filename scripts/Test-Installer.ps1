@@ -18,8 +18,8 @@ New-Item -ItemType Directory -Path $oldDir -Force | Out-Null
 $oldMsi = Join-Path $oldDir 'Arkadia-Downloader-Setup-x64.msi'
 # Test the real prior public package users already have, not a fabricated
 # installer of the new version. Verify its previously published SHA-256.
-Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/JT4G/Arkadia-Downloader/releases/download/v0.4.0/Arkadia-Downloader-Setup-x64.msi' -OutFile $oldMsi
-if ((Get-FileHash -LiteralPath $oldMsi -Algorithm SHA256).Hash.ToLowerInvariant() -cne '387236a28f73d272cbd01e5e4f5004576e4972ab05a35581f52417836faf66ce') {
+Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/JT4G/Arkadia-Downloader/releases/download/v0.4.1/Arkadia-Downloader-Setup-x64.msi' -OutFile $oldMsi
+if ((Get-FileHash -LiteralPath $oldMsi -Algorithm SHA256).Hash.ToLowerInvariant() -cne '8489bf54c1f8234cb0891fd33af4a14af8306eb93d6f3d12a44d980473291038') {
     throw 'The previous verified MSI did not match its original published digest.'
 }
 function Invoke-Msi([string]$Operation, [string]$Path, [string]$Log, [string]$Extra = '') {
@@ -74,7 +74,7 @@ try {
     }
     Invoke-Msi '/x' $Msi (Join-Path $logDir 'msi-custom-uninstall.log')
     if ((Test-Path -LiteralPath $customExe) -or !(Test-Path -LiteralPath $fixture)) { throw 'Custom installation did not uninstall safely.' }
-    Write-Host 'Actual v0.4.0 upgrade, icons, custom directory, optional desktop shortcut, verified executable, repair and safe uninstall passed.'
+    Write-Host 'Actual v0.4.1 upgrade, icons, custom directory, optional desktop shortcut, verified executable, repair and safe uninstall passed.'
 }
 finally {
     # This is CI-only and the initial clean-user guard prevents touching a real installation.

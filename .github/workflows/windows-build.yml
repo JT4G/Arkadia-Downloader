@@ -29,19 +29,19 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Arkadia-Downloader-v0.4.1-windows-x64
+          name: Arkadia-Downloader-v0.4.2-windows-x64
           path: dist/release/
           if-no-files-found: error
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v0.4.1:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v0.4.2:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: Arkadia-Downloader-v0.4.1-windows-x64
+          name: Arkadia-Downloader-v0.4.2-windows-x64
           path: release
       - name: Publish verified GitHub release
         shell: pwsh
@@ -49,7 +49,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'v0.4.1'
+          $tag = 'v0.4.2'
           $repo = $env:GITHUB_REPOSITORY
           $assets = @('Arkadia-Downloader.exe', 'Arkadia-Downloader-Setup-x64.msi', 'SHA256SUMS.txt', 'SECURITY-REPORT-EXE.json', 'SECURITY-REPORT-MSI.json')
           foreach ($asset in $assets) {
@@ -77,10 +77,11 @@ jobs:
           gh api "repos/$repo/git/ref/tags/$tag" *> $null
           if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists. Refusing to reuse it." }
           $notes = @"
-          Arkadia Downloader v0.4.1 by JT4G.
+          Arkadia Downloader v0.4.2 by JT4G.
 
-          - New Arkadia icon in Explorer, Start, taskbar, and Installed Apps.
-          - Branded guided MSI: choose an installation folder and optional desktop shortcut, confirm before installing, and repair/remove an existing installation.
+          - Fixed public Threads videos exposed as linked inline media rather than directly attached videos.
+          - The best available direct video variant is selected and the original post remains the download identity.
+          - Retains the branded icon and guided installation, repair and uninstall experience.
           - Windows x64 portable EXE and per-user MSI installer.
           - TikTok, YouTube, X and Threads with best available source quality and compatible H.264/AAC MP4 output.
           - Native dark Windows 11 title bar.

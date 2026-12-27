@@ -2,10 +2,10 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $Root 'dist\Arkadia Downloader.exe'
 $version = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
-if ($version -ne '0.4.1.0') { throw "Unexpected release executable version: $version" }
+if ($version -ne '0.4.2.0') { throw "Unexpected release executable version: $version" }
 $portable = Join-Path $Root 'dist\Arkadia-Downloader.exe'
 Copy-Item -LiteralPath $exe -Destination $portable
-& (Join-Path $Root 'Build-Installer.ps1') -Version '0.4.1' -Executable $portable
+& (Join-Path $Root 'Build-Installer.ps1') -Version '0.4.2' -Executable $portable
 $msi = Join-Path $Root 'dist\installer\Arkadia-Downloader-Setup-x64.msi'
 & (Join-Path $PSScriptRoot 'Test-InstallerUI.ps1') -Msi $msi
 $verifiedExe = Join-Path $Root 'dist\verified-exe'

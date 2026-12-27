@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.1**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.2**.
 
 ## Download for Windows
 
@@ -37,7 +37,7 @@ For a portable build, copy the executable to a writable folder; its `tools` subf
 
 Paste links from different platforms in one queue. Arkadia always requests the best available source streams. Every completed download is published as an MP4 with H.264 4:2:0 video and AAC-LC audio (when audio exists). Compatible streams are copied without re-encoding; incompatible ones are converted at high quality (NVIDIA NVENC P6/HQ/CQ 18 when supported, otherwise CPU x264 CRF 18), maintaining source resolution except for padding odd dimensions. HDR is tone-mapped to SDR for playback compatibility. There is no quality setting.
 
-Live broadcasts, channels, playlists, private content and login-required videos are not supported. Threads supports the first video attached to the exact public post, selecting the highest-resolution available direct video variant (then bitrate). Threads uses a native public-post metadata resolver, not yt-dlp or a third-party downloader. If the interactive page lacks video metadata, public link-preview metadata is used only after the official Threads oEmbed service confirms the exact post is publicly embeddable. If the public metadata is unavailable, the app reports a failure. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
+Live broadcasts, channels, playlists, private content and login-required videos are not supported. Threads supports the first video directly attached to the exact public post, including its explicitly linked inline media when no own video is available, selecting the highest-resolution available direct video variant (then bitrate). It does not search unrelated replies or arbitrary nested videos. Threads uses a native public-post metadata resolver, not yt-dlp or a third-party downloader. If the interactive page lacks video metadata, public link-preview metadata is used only after the official Threads oEmbed service confirms the exact post is publicly embeddable. If the public metadata is unavailable, the app reports a failure. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
 
 ## Using the app
 
@@ -87,7 +87,7 @@ Run `pwsh -NoProfile -File .\Build.ps1 -Test -TestFFmpegInstall` to verify the r
 
 ## Public release workflow
 
-Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.1:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
+Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.2:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
 
 ## Release verification
 

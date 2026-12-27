@@ -24,8 +24,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.4.1.0")]
-[assembly: AssemblyFileVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.4.2.0")]
+[assembly: AssemblyFileVersion("0.4.2.0")]
 
 namespace Arkadia.Downloader
 {

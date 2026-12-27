@@ -35,6 +35,7 @@ namespace Arkadia.Downloader
             public string Url, PostId, Username, Caption;
             public int Width, Height;
             public long Bitrate;
+            public bool LinkedInline;
         }
 
         private sealed class Page
@@ -260,17 +261,36 @@ namespace Arkadia.Downloader
             return best;
         }
 
+        private static Video FirstAttachedVideo(Dictionary<string, object> media)
+        {
+            Video best = BestVersion(media);
+            if (best != null) return best;
+            object[] carousel = Field(media, "carousel_media") as object[];
+            if (carousel != null)
+                foreach (object item in carousel)
+                    if ((best = BestVersion(item as Dictionary<string, object>)) != null) return best;
+            return null;
+        }
+
         private static Video VideoForPost(Dictionary<string, object> post, string canonical)
         {
-            // First video attachment, as with X. Rank versions of that attachment,
-            // not videos from unrelated replies, quoted posts or recommendations.
-            Video best = BestVersion(post);
+            // Prefer the post's own first attached video. Some public posts have
+            // null video_versions/carousel_media and expose their actual inline
+            // attachment under text_post_app_info.linked_inline_media instead.
+            // Follow only that explicit attachment edge, never arbitrary nested
+            // videos, replies, quoted posts or unrelated recommendations.
+            Dictionary<string, object> info = Field(post, "text_post_app_info") as Dictionary<string, object>;
+            if (Object.Equals(Field(info, "is_post_unavailable"), true)) return null;
+            Video best = FirstAttachedVideo(post);
             if (best == null)
             {
-                object[] carousel = Field(post, "carousel_media") as object[];
-                if (carousel != null)
-                    foreach (object item in carousel)
-                        if ((best = BestVersion(item as Dictionary<string, object>)) != null) break;
+                Dictionary<string, object> inline = Field(info, "linked_inline_media") as Dictionary<string, object>;
+                Dictionary<string, object> inlineInfo = Field(inline, "text_post_app_info") as Dictionary<string, object>;
+                if (inline != null && !Object.Equals(Field(inlineInfo, "is_post_unavailable"), true))
+                {
+                    best = FirstAttachedVideo(inline);
+                    if (best != null) best.LinkedInline = true;
+                }
             }
             if (best == null) return null;
             best.PostId = VideoLinks.ThreadsPostId(canonical);
@@ -406,7 +426,7 @@ namespace Arkadia.Downloader
             string target = CanonicalUrl(url, preview.Url, preview.Html);
             ConfirmPublic(target, token);
             Video result = ParsePost(target, preview.Html);
-            if (result == null) throw new InvalidDataException("No video was exposed for this public Threads post. Photo-only, private, unavailable or embedded-only posts may not be supported.");
+            if (result == null) throw new InvalidDataException("No supported video attachment was exposed for this public Threads post. Photo-only or external embedded videos may not be supported.");
             return result;
         }
 
@@ -430,7 +450,7 @@ namespace Arkadia.Downloader
                     if (completedThreads != null && completedThreads.TryGetValue(video.PostId, out existing) && File.Exists(existing))
                         return new DownloadResult { Success = true, AlreadySaved = true, FilePath = existing, ThreadsPostId = video.PostId };
                     string target = Path.Combine(staging, FileName(video));
-                    status.Report("Threads video selected: " + (video.Width > 0 && video.Height > 0 ?
+                    status.Report((video.LinkedInline ? "Threads linked inline video selected: " : "Threads video selected: ") + (video.Width > 0 && video.Height > 0 ?
                         video.Width + "x" + video.Height : "best available public MP4") + ".");
                     status.Report(Engine.ResolvePrefix + "Downloading Threads video…");
                     Fetch(video.Url, uri => IsMediaUrl(uri.AbsoluteUri), BrowserAgent, token, response => {

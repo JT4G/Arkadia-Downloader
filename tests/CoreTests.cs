@@ -243,6 +243,33 @@ internal class CoreTests
         string carousel = "<script type=\"application/json\">{\"code\":\"AbC123\",\"carousel_media\":[{}, " +
             "{\"video_versions\":[{\"url\":\"" + best + "\"}]},{\"video_versions\":[{\"width\":4000,\"height\":4000,\"url\":\"https://video.fbcdn.net/other.mp4\"}]}]}</script>";
         Assert(ThreadsResolver.ParsePost(canonical, carousel).Url == best, "First video attachment, not largest different attachment");
+        // Real-world public inline videos can have a different media code and
+        // all three top-level media fields null. Preserve the requested post ID.
+        string inline = "{\"code\":\"Linked456\",\"video_versions\":[" +
+            "{\"width\":540,\"height\":960,\"url\":\"https://video.fbcdn.net/inline-low.mp4\"}," +
+            "{\"width\":1080,\"height\":1920,\"bitrate\":1000,\"url\":\"https://video.fbcdn.net/inline-mid.mp4\"}," +
+            "{\"width\":1080,\"height\":1920,\"bitrate\":2000,\"url\":\"" + best + "\"}]," +
+            "\"video_dash_manifest\":\"<MPD/>\",\"carousel_media\":null}";
+        string inlinePost = "{\"code\":\"AbC123\",\"video_versions\":null,\"video_dash_manifest\":null,\"carousel_media\":null," +
+            "\"user\":{\"username\":\"example\"},\"text_post_app_info\":{\"linked_inline_media\":" + inline + "}}";
+        string prefix = "<script type=\"application/json\">", suffix = "</script>";
+        result = ThreadsResolver.ParsePost(canonical, prefix + "{\"items\":[" + unrelated + "," + inlinePost + "]}" + suffix);
+        Assert(result != null && result.LinkedInline && result.Url == best && result.Width == 1080 &&
+            result.Height == 1920 && result.PostId == "AbC123" && result.Username == "example",
+            "Explicit linked inline media, highest resolution/bitrate, original post identity");
+        string directAndInline = post.Substring(0, post.Length - 1) +
+            ",\"text_post_app_info\":{\"linked_inline_media\":" + inline.Replace(best, "https://video.fbcdn.net/inline-only.mp4") + "}}";
+        result = ThreadsResolver.ParsePost(canonical, prefix + directAndInline + suffix);
+        Assert(result != null && !result.LinkedInline && result.Url == best, "Own video preferred over linked inline");
+        string unrelatedQuote = inlinePost.Replace("linked_inline_media", "quoted_post");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unrelatedQuote + suffix) == null, "Do not recursively grab quoted videos");
+        string unrelatedInline = inlinePost.Replace("\"AbC123\"", "\"DifferentPost\"");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unrelatedInline + suffix) == null, "Never use another post's inline video");
+        string unsafeInline = inlinePost.Replace("https://video.fbcdn.net/", "https://evil.test/");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unsafeInline + suffix) == null, "Reject inline non-Meta CDN URLs");
+        string unavailableInline = inlinePost.Replace("\"code\":\"Linked456\"", "\"code\":\"Linked456\",\"text_post_app_info\":{\"is_post_unavailable\":true}");
+        Assert(ThreadsResolver.ParsePost(canonical, prefix + unavailableInline + suffix) == null, "Reject explicitly unavailable inline attachment");
+        Console.WriteLine("Threads linked inline media fixtures passed (quality, post identity, CDN allowlist and unrelated-video rejection).");
         string og = "<meta property=\"og:video:secure_url\" content=\"" + best + "\"><meta property=\"og:video:type\" content=\"video/mp4\">";
         Assert(ThreadsResolver.ParsePost(canonical, meta + og).Url == best, "Exact Open Graph direct video");
         Assert(ThreadsResolver.ParsePost(canonical, og) == null, "Reject unbound Open Graph video");
@@ -260,9 +287,9 @@ internal class CoreTests
         // public latest release, without credentials or executing the installer.
         using (var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4)))
         {
-            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 4, 0, 0),
+            AppUpdates.Ready ready = await AppUpdates.CheckAndDownloadAsync(new Version(0, 4, 1, 0),
                 new ConsoleStatus(), deadline.Token);
-            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 1, 0) &&
+            Assert(ready != null && ready.Release.Version >= new Version(0, 4, 2, 0) &&
                 AppUpdates.VerifyFile(ready.Release, ready.Path), "Live public installer download and SHA-256");
             Console.WriteLine("Live anonymous Arkadia update download passed: v" + ready.Release.Version.ToString(3) +
                 ", " + ready.Release.Size + " bytes, SHA-256 " + ready.Release.Sha256);
