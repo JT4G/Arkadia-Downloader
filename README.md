@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.5**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.6**.
 
 ## Getting started
 
@@ -56,7 +56,7 @@ Tools are kept separate, not bundled or redistributed in the application. Downlo
 pwsh -NoProfile -File .\Build.ps1 -Test
 ```
 
-The native .NET Framework build uses Windows' built-in C# compiler. Tests cover four-platform URL normalization, Threads public metadata and CDN allowlisting, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
+The native .NET Framework build uses Windows' built-in C# compiler. Tests cover four-platform URL normalization, Threads public metadata and CDN allowlisting, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test creates a native window handle, checks Windows 11 dark caption attributes and lays out the embedded XAML. The native title bar uses matching dark colours on Windows 11 without changing the OS theme, respects high contrast and falls back to the standard system frame on older Windows versions.
 
 ### Automatic GPU acceleration
 

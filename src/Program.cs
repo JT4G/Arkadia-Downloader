@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Navigation;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
@@ -21,8 +23,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.3.5.0")]
-[assembly: AssemblyFileVersion("0.3.5.0")]
+[assembly: AssemblyVersion("0.3.6.0")]
+[assembly: AssemblyFileVersion("0.3.6.0")]
 
 namespace Arkadia.Downloader
 {
@@ -37,14 +39,19 @@ namespace Arkadia.Downloader
                 Window window;
                 using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Arkadia.MainWindow.xaml"))
                     window = (Window)XamlReader.Load(stream);
+                NativeTitleBar titleBar = new NativeTitleBar(window);
                 Controller controller = new Controller(window);
                 if (args.Length > 0 && args[0] == "--smoke-test")
                 {
-                    // Materialize and lay out the WPF visual tree without networking.
+                    // Create the actual HWND (without showing the window) to exercise
+                    // SourceInitialized and the native caption attributes as well as XAML.
+                    new WindowInteropHelper(window).EnsureHandle();
+                    titleBar.Verify();
                     window.Measure(new Size(1000, 750));
                     window.Arrange(new Rect(0, 0, 1000, 750));
                     window.UpdateLayout();
                     GC.KeepAlive(controller);
+                    window.Close();
                     return 0;
                 }
                 int result = app.Run(window);
@@ -58,6 +65,84 @@ namespace Arkadia.Downloader
                 else File.WriteAllText(Path.Combine(Path.GetTempPath(), "arkadia-smoke-error.txt"), ex.ToString());
                 return 1;
             }
+        }
+    }
+
+    // Keep the standard Windows caption, system menu, resize and Snap features.
+    // WPF's Background only paints the client area, not the DWM title bar.
+    internal sealed class NativeTitleBar
+    {
+        private const int ImmersiveDarkMode = 20;
+        private const int LegacyImmersiveDarkMode = 19;
+        private const int CaptionColor = 35;
+        private const int TextColor = 36;
+        // COLORREF stores RGB as 0x00BBGGRR, not the XAML #RRGGBB format.
+        private const int DarkCaption = 0x001D130D; // #0D131D
+        private const int LightText = 0x00F5EEE8;   // #E8EEF5
+        private const int DefaultColor = unchecked((int)0xFFFFFFFF);
+        private readonly Window window;
+        private bool captionApplied, textApplied;
+
+        [DllImport("dwmapi.dll", ExactSpelling = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("dwmapi.dll", ExactSpelling = true)]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+        internal NativeTitleBar(Window window)
+        {
+            this.window = window;
+            window.SourceInitialized += delegate { Apply(); };
+            // Reapply after WPF has completed its initial native window setup.
+            window.Loaded += delegate { Apply(); };
+            // Respect Windows high-contrast accessibility preferences if changed
+            // while the app is running; don't modify any machine-wide settings.
+            SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+            window.Closed += delegate { SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged; };
+        }
+
+        private void OnSystemParametersChanged(object sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == "HighContrast")
+                window.Dispatcher.BeginInvoke(new Action(Apply));
+        }
+
+        private static bool Set(IntPtr hwnd, int attribute, int value)
+        {
+            try { return DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int)) >= 0; }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+
+        private void Apply()
+        {
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            bool highContrast = SystemParameters.HighContrast;
+            int dark = highContrast ? 0 : 1;
+            if (!Set(hwnd, ImmersiveDarkMode, dark))
+                Set(hwnd, LegacyImmersiveDarkMode, dark);
+            // Windows 11 explicit colours work regardless of the OS light/dark
+            // setting. Earlier Windows releases gracefully retain their native frame.
+            captionApplied = Set(hwnd, CaptionColor, highContrast ? DefaultColor : DarkCaption);
+            textApplied = Set(hwnd, TextColor, highContrast ? DefaultColor : LightText);
+        }
+
+        internal void Verify()
+        {
+            // Windows 11 supports the explicit COLORREF attributes. Require the
+            // native calls to succeed in the Windows smoke test on those builds.
+            if (SystemParameters.HighContrast || Environment.OSVersion.Version.Build < 22000) return;
+            if (!captionApplied || !textApplied)
+                throw new InvalidOperationException("The native dark title bar attributes could not be applied.");
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            int value;
+            // Some DWM versions expose these as write-only attributes. If a
+            // read is supported, validate the exact value as well.
+            if (DwmGetWindowAttribute(hwnd, CaptionColor, out value, sizeof(int)) >= 0 && value != DarkCaption)
+                throw new InvalidOperationException("Native caption colour does not match the dark theme.");
+            if (DwmGetWindowAttribute(hwnd, TextColor, out value, sizeof(int)) >= 0 && value != LightText)
+                throw new InvalidOperationException("Native caption text colour does not match the dark theme.");
         }
     }
 
