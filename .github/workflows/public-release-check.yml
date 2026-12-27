@@ -1,0 +1,38 @@
+name: Verify public release downloads
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/public-release-check.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-downloads:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test the real app updater anonymously
+        shell: powershell
+        run: .\Build.ps1 -TestAppUpdate
+      - name: Verify anonymous portable EXE download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'JT4G/Arkadia-Downloader'
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'Arkadia-Downloader-Public-Verification'; 'Accept' = 'application/vnd.github+json' }
+          if ($release.draft -or $release.prerelease -or $release.tag_name -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid public stable release.' }
+          $asset = @($release.assets | Where-Object { $_.name -ceq 'Arkadia-Downloader.exe' })
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Public portable EXE metadata missing.' }
+          $expectedUrl = "https://github.com/$repo/releases/download/$($release.tag_name)/Arkadia-Downloader.exe"
+          if ($asset[0].browser_download_url -cne $expectedUrl) { throw 'Unexpected release URL.' }
+          $path = Join-Path $env:RUNNER_TEMP 'Arkadia-Downloader-public-verify.exe'
+          Invoke-WebRequest -Uri $expectedUrl -OutFile $path
+          $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Item -LiteralPath $path).Length -ne $asset[0].size -or "sha256:$hash" -cne $asset[0].digest) {
+              throw 'Public portable EXE did not match published metadata.'
+          }
+          Write-Host "Live anonymous standalone EXE download passed: $($release.tag_name), SHA-256 $hash"
