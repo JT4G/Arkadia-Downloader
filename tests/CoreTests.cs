@@ -191,10 +191,73 @@ internal class CoreTests
         }
     }
 
+    private static void TestThreads()
+    {
+        const string canonical = "https://www.threads.com/@example/post/AbC123";
+        const string share = "https://www.threads.com/share/Tok_123";
+        const string best = "https://video.example.fbcdn.net/best.mp4?signature=example";
+        string url;
+        Assert(VideoLinks.TryNormalize("https://www.threads.com/@Example/post/AbC123?xmt=example&slof=1", out url) &&
+            url == canonical && VideoLinks.Platform(url) == "Threads", "Threads post link");
+        Assert(VideoLinks.TryNormalize("https://threads.net/t/AbC123/?igsh=example", out url) &&
+            url == "https://www.threads.com/t/AbC123" && VideoLinks.ThreadsPostId(url) == "AbC123", "Legacy Threads link");
+        Assert(VideoLinks.TryNormalize(share + "?xmt=example", out url) && url == share &&
+            VideoLinks.ThreadsPostId(url) == null, "Opaque Threads share link");
+        foreach (string bad in new[] { "http://threads.com/@example/post/AbC123", "https://threads.com.evil.test/@example/post/AbC123",
+            "https://user@threads.com/@example/post/AbC123", "https://threads.com:444/@example/post/AbC123",
+            "https://www.threads.com/@example", "https://www.threads.com/share/", "https://www.threads.com/search?q=test",
+            "https://www.threads.com/@example/post/AbC123/extra" })
+            Assert(!VideoLinks.TryNormalize(bad, out url), "Reject invalid Threads link: " + bad);
+        List<int> invalid;
+        Assert(VideoLinks.Parse(canonical + "\nhttps://threads.net/t/AbC123\n" + share, out invalid).Count == 2 &&
+            invalid.Count == 0, "Known Threads IDs collapse; opaque share token remains");
+
+        string meta = "<meta property=\"og:url\" content=\"" + canonical + "\">";
+        Assert(ThreadsResolver.CanonicalUrl(share, canonical + "?xmt=example", meta) == canonical, "Share HTTP redirect");
+        Assert(ThreadsResolver.CanonicalUrl(share, share, meta) == canonical, "Share canonical metadata");
+        bool rejected = false;
+        try { ThreadsResolver.CanonicalUrl(canonical, "https://www.threads.com/t/Other123", meta); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "Reject wrong post redirect");
+        rejected = false;
+        try { ThreadsResolver.CanonicalUrl(share, share, "<html></html>"); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "Reject unresolved share");
+        foreach (string bad in new[] { "https://fbcdn.net.evil.test/a.mp4", "https://evilfbcdn.net/a.mp4", "http://video.fbcdn.net/a.mp4",
+            "https://user@video.fbcdn.net/a.mp4", "https://video.fbcdn.net:1234/a.mp4", "https://127.0.0.1/a.mp4", "file:///C:/a.mp4" })
+            Assert(!ThreadsResolver.IsMediaUrl(bad), "Reject invalid CDN: " + bad);
+        Assert(ThreadsResolver.IsMediaUrl(best) && ThreadsResolver.IsMediaUrl("https://scontent.cdninstagram.com/a.mp4"), "Meta CDN hosts");
+        string unrelated = "{\"code\":\"Other123\",\"video_versions\":[{\"width\":4000,\"height\":4000,\"url\":\"https://video.fbcdn.net/other.mp4\"}]}";
+        string post = "{\"code\":\"AbC123\",\"user\":{\"username\":\"example\"},\"caption\":{\"text\":\"My / test: video?\"},\"video_versions\":[" +
+            "{\"width\":720,\"height\":1280,\"url\":\"https://video.fbcdn.net/low.mp4\"}," +
+            "{\"width\":1080,\"height\":1920,\"bitrate\":1000,\"url\":\"https://video.fbcdn.net/mid.mp4\"}," +
+            "{\"width\":1080,\"height\":1920,\"bitrate\":2000,\"url\":\"" + best + "\"}," +
+            "{\"width\":8000,\"height\":8000,\"url\":\"https://evil.test/unsafe.mp4\"}]}";
+        string html = meta + "<script type=\"application/json\" data-sjs>{\"items\":[" + unrelated + "," + post + "]}</script>";
+        ThreadsResolver.Video result = ThreadsResolver.ParsePost(canonical, html);
+        Assert(result != null && result.Url == best && result.Width == 1080 && result.Height == 1920 &&
+            result.PostId == "AbC123", "Exact post and highest resolution/bitrate");
+        Assert(ThreadsResolver.FileName(result) == "Threads - @example - My test video [AbC123].mp4", "Safe Threads filename");
+        Assert(ThreadsResolver.ParsePost(canonical, "<script type=\"application/json\">" + unrelated + "</script>") == null, "Never download another post");
+        string carousel = "<script type=\"application/json\">{\"code\":\"AbC123\",\"carousel_media\":[{}, " +
+            "{\"video_versions\":[{\"url\":\"" + best + "\"}]},{\"video_versions\":[{\"width\":4000,\"height\":4000,\"url\":\"https://video.fbcdn.net/other.mp4\"}]}]}</script>";
+        Assert(ThreadsResolver.ParsePost(canonical, carousel).Url == best, "First video attachment, not largest different attachment");
+        string og = "<meta property=\"og:video:secure_url\" content=\"" + best + "\"><meta property=\"og:video:type\" content=\"video/mp4\">";
+        Assert(ThreadsResolver.ParsePost(canonical, meta + og).Url == best, "Exact Open Graph direct video");
+        Assert(ThreadsResolver.ParsePost(canonical, og) == null, "Reject unbound Open Graph video");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        string embed = serializer.Serialize(new { provider_name = "Threads", html = "<blockquote data-text-post-permalink=\"" + canonical + "\"></blockquote>" });
+        Assert(ThreadsResolver.IsPublicEmbed(canonical, embed), "Exact public oEmbed");
+        Assert(!ThreadsResolver.IsPublicEmbed(canonical, embed.Replace("AbC123", "Other123")), "Reject unrelated public embed");
+        Assert(!ThreadsResolver.IsPublicEmbed(canonical, "{\"error\":{\"message\":\"Unavailable\"}}"), "Reject unavailable oEmbed");
+        Console.WriteLine("Threads link, public metadata, quality, filename and CDN safety fixtures passed.");
+    }
+
     private static async Task Run(string fake)
     {
         Environment.SetEnvironmentVariable("ARKADIA_TEST_NVENC_MODE", null);
         TestMirrorMetadata();
+        TestThreads();
         string url;
         Assert(VideoLinks.TryNormalize("https://www.tiktok.com/@test/video/100?foo=bar", out url) &&
             url == "https://www.tiktok.com/@test/video/100", "Full video normalization");

@@ -82,7 +82,7 @@
         </Border>
         <StackPanel>
           <TextBlock FontSize="27" FontWeight="SemiBold" Text="Arkadia Downloader"/>
-          <TextBlock Text="TikTok, YouTube and X video downloads." Foreground="{StaticResource Muted}" Margin="1,3,0,0"/>
+          <TextBlock Text="TikTok, YouTube, X and Threads video downloads." Foreground="{StaticResource Muted}" Margin="1,3,0,0"/>
         </StackPanel>
       </StackPanel>
       <StackPanel Grid.Column="1" HorizontalAlignment="Right">
@@ -95,7 +95,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock FontSize="15" FontWeight="SemiBold" Text="Video links" Margin="0,0,0,9"/>
-        <TextBox x:Name="UrlInput" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Height="85" VerticalContentAlignment="Top" ToolTip="Paste one TikTok, YouTube or Twitter/X video URL per line."/>
+        <TextBox x:Name="UrlInput" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Height="85" VerticalContentAlignment="Top" ToolTip="Paste one TikTok, YouTube, Twitter/X or Threads video URL per line."/>
         <StackPanel Grid.Row="1" Grid.Column="1" Margin="10,0,0,0" Width="112">
           <Button x:Name="PasteButton" Content="Paste" Margin="0,0,0,8"/>
           <Button x:Name="ClearInputButton" Content="Clear"/>
@@ -160,7 +160,7 @@
       <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="1" Margin="12,0,18,0">
         <Run Text="Created by JT4G  •  "/><Hyperlink x:Name="CreatorLink" NavigateUri="https://jt4g.com" Foreground="{StaticResource Accent}" ToolTip="Open https://jt4g.com">jt4g.com</Hyperlink>
       </TextBlock>
-      <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="2" Text="v0.3.4"/>
+      <TextBlock Foreground="{StaticResource Muted}" FontSize="11" Grid.Column="2" Text="v0.3.5"/>
     </Grid>
   </Grid>
 </Window>

@@ -23,6 +23,9 @@ namespace Arkadia.Downloader
         private static readonly Regex YouTubePath = new Regex(@"^/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})/?$", RegexOptions.CultureInvariant);
         private static readonly Regex XStatus = new Regex(@"^/(?:[A-Za-z0-9_]+|i/web)/status/([0-9]+)(?:/video/([1-9][0-9]*))?/?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        private static readonly Regex ThreadsPost = new Regex(@"^/@([A-Za-z0-9._]{1,64})/post/([A-Za-z0-9_-]{1,64})/?$", RegexOptions.CultureInvariant);
+        private static readonly Regex ThreadsShort = new Regex(@"^/(t|share)/([A-Za-z0-9_-]{1,128})/?$", RegexOptions.CultureInvariant);
+
         public static bool TryNormalize(string input, out string url)
         {
             url = null;
@@ -68,6 +71,17 @@ namespace Arkadia.Downloader
                 url = "https://www.youtube.com/watch?v=" + id;
                 return true;
             }
+            if (host == "threads.com" || host == "www.threads.com" || host == "threads.net" || host == "www.threads.net")
+            {
+                Match post = ThreadsPost.Match(path);
+                Match share = ThreadsShort.Match(path);
+                if (post.Success)
+                    url = "https://www.threads.com/@" + post.Groups[1].Value.ToLowerInvariant() + "/post/" + post.Groups[2].Value;
+                else if (share.Success)
+                    url = "https://www.threads.com/" + share.Groups[1].Value + "/" + share.Groups[2].Value;
+                else return false;
+                return true;
+            }
             if (host == "x.com" || host == "www.x.com" || host == "twitter.com" || host == "www.twitter.com" || host == "mobile.twitter.com" || host == "mobile.x.com")
             {
                 Match match = XStatus.Match(path);
@@ -80,9 +94,22 @@ namespace Arkadia.Downloader
             return false;
         }
 
+        // Share tokens are opaque and must be resolved before identifying a post.
+        public static string ThreadsPostId(string input)
+        {
+            string normalized;
+            if (!TryNormalize(input, out normalized) || Platform(normalized) != "Threads") return null;
+            string path = new Uri(normalized).AbsolutePath;
+            Match post = ThreadsPost.Match(path);
+            if (post.Success) return post.Groups[2].Value;
+            Match shortPost = ThreadsShort.Match(path);
+            return shortPost.Success && shortPost.Groups[1].Value == "t" ? shortPost.Groups[2].Value : null;
+        }
+
         public static string Platform(string normalized)
         {
             if (normalized.StartsWith("https://www.youtube.com/", StringComparison.Ordinal)) return "YouTube";
+            if (normalized.StartsWith("https://www.threads.com/", StringComparison.Ordinal)) return "Threads";
             if (normalized.StartsWith("https://x.com/", StringComparison.Ordinal)) return "X / Twitter";
             return "TikTok";
         }
@@ -98,7 +125,11 @@ namespace Arkadia.Downloader
                 if (String.IsNullOrWhiteSpace(lines[i])) continue;
                 string url;
                 if (!TryNormalize(lines[i], out url)) invalidLines.Add(i + 1);
-                else if (seen.Add(url)) urls.Add(url);
+                else
+                {
+                    string id = ThreadsPostId(url);
+                    if (seen.Add(id == null ? url : "threads:" + id)) urls.Add(url);
+                }
             }
             return urls;
         }
@@ -109,12 +140,15 @@ namespace Arkadia.Downloader
         public bool Success;
         public string FilePath;
         public string Error;
+        public string ThreadsPostId;
+        public bool AlreadySaved;
     }
 
     internal static class Engine
     {
         public const string ProgressPrefix = "ARK_PROGRESS:";
         public const string FilePrefix = "ARK_FILE:";
+        public const string ResolvePrefix = "ARK_RESOLVE:";
         private const string ReleaseBase = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 
         // Quote for Windows CommandLineToArgvW / CRT parsing. No shell is used.
@@ -900,7 +934,7 @@ namespace Arkadia.Downloader
         }
 
         public static async Task<DownloadResult> DownloadCompatibleAsync(string executable, string url, string folder,
-            IProgress<string> reporter, CancellationToken token)
+            IProgress<string> reporter, CancellationToken token, Dictionary<string, string> completedThreads = null)
         {
             string normalized;
             if (!VideoLinks.TryNormalize(url, out normalized)) throw new ArgumentException("Invalid video URL.");
@@ -913,7 +947,14 @@ namespace Arkadia.Downloader
             string staging = Path.Combine(holding, key.Substring(0, 24));
             Directory.CreateDirectory(staging);
             try { File.SetAttributes(holding, File.GetAttributes(holding) | FileAttributes.Hidden); } catch { }
-            DownloadResult source = await DownloadAsync(executable, normalized, staging, reporter, token);
+            DownloadResult source = VideoLinks.Platform(normalized) == "Threads"
+                ? await ThreadsResolver.DownloadAsync(normalized, staging, reporter, token, completedThreads)
+                : await DownloadAsync(executable, normalized, staging, reporter, token);
+            if (source.AlreadySaved)
+            {
+                try { if (Directory.GetFileSystemEntries(staging).Length == 0) Directory.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                return source;
+            }
             if (!source.Success) return source;
             token.ThrowIfCancellationRequested();
 
@@ -967,6 +1008,8 @@ namespace Arkadia.Downloader
                     finalPath = Path.Combine(folder, Path.GetFileNameWithoutExtension(finalName) + " (" + suffix++ + ").mp4");
                 File.Move(converted, finalPath);
                 try { Directory.Delete(staging, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                if (completedThreads != null && source.ThreadsPostId != null)
+                    completedThreads[source.ThreadsPostId] = finalPath;
                 return new DownloadResult { Success = true, FilePath = finalPath };
             }
             finally

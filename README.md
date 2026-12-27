@@ -1,6 +1,6 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.4**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.3.5**.
 
 ## Getting started
 
@@ -23,10 +23,11 @@ For a portable build, copy the executable to a writable folder; its `tools` subf
 | TikTok | Full video URLs and vm/vt/www short links |
 | YouTube | Watch, youtu.be, Shorts, archived live and embed links |
 | X / Twitter | x.com and twitter.com status links, including explicit /video/N links |
+| Threads | Public threads.com and threads.net post links, /t/ links and /share/ links |
 
 Paste links from different platforms in one queue. Arkadia always requests the best available source streams. Every completed download is published as an MP4 with H.264 4:2:0 video and AAC-LC audio (when audio exists). Compatible streams are copied without re-encoding; incompatible ones are converted at high quality (NVIDIA NVENC P6/HQ/CQ 18 when supported, otherwise CPU x264 CRF 18), maintaining source resolution except for padding odd dimensions. HDR is tone-mapped to SDR for playback compatibility. There is no quality setting.
 
-Live broadcasts, channels, playlists, private content and login-required videos are not supported. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
+Live broadcasts, channels, playlists, private content and login-required videos are not supported. Threads supports the first video attached to the exact public post, selecting the highest-resolution available direct video variant (then bitrate). Threads uses a native public-post metadata resolver, not yt-dlp or a third-party downloader. If the interactive page lacks video metadata, public link-preview metadata is used only after the official Threads oEmbed service confirms the exact post is publicly embeddable. If the public metadata is unavailable, the app reports a failure. For a multi-video X post, the default is its first video; an explicit supported /video/N link selects that attachment.
 
 ## Using the app
 
@@ -39,12 +40,12 @@ The first download installs the official Windows yt-dlp executable after checkin
 
 The first download also installs the [Gyan FFmpeg essentials build](https://www.gyan.dev/ffmpeg/builds/) (for merging and creating compatible MP4 files). Arkadia prefers the publisher’s [official GitHub mirror](https://github.com/GyanD/codexffmpeg/releases/latest), selects its latest stable essentials ZIP and verifies the archive against the release asset SHA-256 digest. If that metadata, download or integrity check fails, it falls back to the original publisher website and its own published checksum; no unverified tool is installed. The first YouTube download installs the official [Deno](https://github.com/denoland/deno/releases) JavaScript runtime for YouTube processing. The tools are downloaded as required, checked against publisher SHA-256 files, and installed locally in the app’s tools folder. Initial setup downloads extra files and takes longer. You can delete a helper while the app is closed to reinstall it next time it is needed.
 
-Tools are kept separate, not bundled or redistributed in the application. Downloads go directly through yt-dlp; the app does not send links to third-party downloader services or import browser cookies.
+Tools are kept separate, not bundled or redistributed in the application. Downloads go directly through yt-dlp or Threads’ public media CDN; the app does not send links to third-party downloader services or import browser cookies.
 
 ## Current scope
 
 - Public, accessible individual videos only. Source quality depends on the platform; all completed outputs are verified H.264/AAC MP4 files. Compatibility conversion can be lossy and take time, especially at 4K. Messaging apps may still have their own upload size or resolution limits.
-- Downloads are sequential; identical normalized links within a pasted batch are removed. Existing output files are never overwritten; a new numbered name is used when necessary.
+- Downloads are sequential; identical normalized links within a pasted batch are removed. Threads links resolving to the same post reuse the successful download in that batch. Existing output files are never overwritten; a new numbered name is used when necessary.
 - Cancellation stops the process tree and can leave resumable source files under the hidden `.arkadia-partials` subfolder. Only successful, codec-verified MP4s are published in the destination. Queue and logs are in-memory and cleared when the app closes. Folder preference is stored under local app data.
 - Providers may change their interfaces, enforce access restrictions or block requests. Try **Update yt-dlp** and, if necessary, copy the diagnostic log. Live network downloads require a manual test.
 - Download only content you own or have permission to save; respect applicable platform conditions and creators' rights.
@@ -55,7 +56,7 @@ Tools are kept separate, not bundled or redistributed in the application. Downlo
 pwsh -NoProfile -File .\Build.ps1 -Test
 ```
 
-The native .NET Framework build uses Windows' built-in C# compiler. Tests cover three-platform URL normalization, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
+The native .NET Framework build uses Windows' built-in C# compiler. Tests cover four-platform URL normalization, Threads public metadata and CDN allowlisting, malformed links, duplicate handling, best-stream and helper arguments, progress parsing, SHA-256 parsing, selective ZIP extraction, Windows argument quoting, codec detection, MP4 conversion arguments, final-file publication, collision handling, process success/failure, missing output and cancellation using fake local tools. The WPF smoke test loads and lays out the embedded XAML.
 
 ### Automatic GPU acceleration
 

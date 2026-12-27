@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyDescription("Multi-platform video downloader for Windows")]
 [assembly: AssemblyProduct("Arkadia Downloader")]
 [assembly: AssemblyCompany("JT4G")]
-[assembly: AssemblyVersion("0.3.4.0")]
-[assembly: AssemblyFileVersion("0.3.4.0")]
+[assembly: AssemblyVersion("0.3.5.0")]
+[assembly: AssemblyFileVersion("0.3.5.0")]
 
 namespace Arkadia.Downloader
 {
@@ -316,10 +316,10 @@ namespace Arkadia.Downloader
             if (invalid.Count > 0)
             {
                 ShowError("Invalid video link on line(s) " + String.Join(", ", invalid) +
-                    ". Paste an individual HTTPS video link from TikTok, YouTube, or X / Twitter, one per line.");
+                    ". Paste an individual HTTPS video link from TikTok, YouTube, X / Twitter or Threads, one per line.");
                 return;
             }
-            if (urls.Count == 0) { statusText.Text = "Paste at least one TikTok, YouTube or X video link."; urlInput.Focus(); return; }
+            if (urls.Count == 0) { statusText.Text = "Paste at least one TikTok, YouTube, X or Threads video link."; urlInput.Focus(); return; }
 
             string folder;
             try { folder = Path.GetFullPath(folderInput.Text); Directory.CreateDirectory(folder); SaveFolder(folder); }
@@ -347,6 +347,7 @@ namespace Arkadia.Downloader
             AppendLog("Starting " + Jobs.Count + " video(s) in " + folder);
 
             string ffmpegSetupError = null, denoSetupError = null;
+            Dictionary<string, string> completedThreads = new Dictionary<string, string>(StringComparer.Ordinal);
             try
             {
                 foreach (DownloadJob job in Jobs)
@@ -367,6 +368,15 @@ namespace Arkadia.Downloader
                             {
                                 job.Percent = Math.Max(job.Percent, percent * 0.85); job.Detail = detail; UpdateQueueSummary();
                             }
+                        }
+                        else if (line.StartsWith(Engine.ResolvePrefix, StringComparison.Ordinal))
+                        {
+                            if (job.State == "Downloading")
+                            {
+                                job.Detail = line.Substring(Engine.ResolvePrefix.Length);
+                                UpdateQueueSummary();
+                            }
+                            AppendLog(line);
                         }
                         else if (line.StartsWith(Engine.PostPrefix, StringComparison.Ordinal))
                         {
@@ -430,16 +440,16 @@ namespace Arkadia.Downloader
                         }
                         source.Token.ThrowIfCancellationRequested();
                         statusText.Text = "Downloading " + (Jobs.IndexOf(job) + 1) + " of " + Jobs.Count;
-                        DownloadResult result = await Engine.DownloadCompatibleAsync(enginePath, job.Url, folder, reporter, source.Token);
+                        DownloadResult result = await Engine.DownloadCompatibleAsync(enginePath, job.Url, folder, reporter, source.Token, completedThreads);
                         if (result.Success)
                         {
                             job.FilePath = result.FilePath;
                             job.DisplayName = VideoLinks.Platform(job.Url) + "  |  " + Path.GetFileName(result.FilePath);
                             job.Percent = 100;
-                            job.SetState("Complete", "Saved to " + folder);
-                            AppendLog("Saved: " + result.FilePath);
+                            job.SetState("Complete", result.AlreadySaved ? "Already saved in this batch" : "Saved to " + folder);
+                            AppendLog((result.AlreadySaved ? "Already saved in this batch: " : "Saved: ") + result.FilePath);
                         }
-                        else job.SetState("Failed", result.Error ?? "Unknown download error");
+                        else { job.SetState("Failed", result.Error ?? "Unknown download error"); AppendLog("Failed: " + (result.Error ?? "Unknown download error")); }
                     }
                     catch (OperationCanceledException) { job.SetState("Cancelled", "Download cancelled"); }
                     catch (Exception ex) { job.SetState("Failed", ex.Message); AppendLog(ex.ToString()); }

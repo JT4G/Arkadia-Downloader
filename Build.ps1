@@ -31,7 +31,7 @@ $Common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:
 $AppArgs = $Common + @('/target:winexe', "/out:$Exe",
     ("/win32manifest:" + (Join-Path $Root 'src\app.manifest')),
     ("/resource:" + (Join-Path $Root 'src\MainWindow.xaml') + ',Arkadia.MainWindow.xaml')) +
-    @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'src\Program.cs'))
+    @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'src\Threads.cs'), (Join-Path $Root 'src\Program.cs'))
 Invoke-Compiler $AppArgs
 
 Write-Host "Built: $Exe" -ForegroundColor Green
@@ -42,7 +42,7 @@ if ($Test -or $TestDenoInstall -or $TestFFmpegInstall) {
     $Fake = Join-Path $TestDir 'FakeEngine.exe'
     $Tests = Join-Path $TestDir 'CoreTests.exe'
     Invoke-Compiler ($Common + @('/target:exe', "/out:$Fake", (Join-Path $Root 'tests\FakeEngine.cs')))
-    Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests") + @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
+    Invoke-Compiler ($Common + @('/target:exe', "/out:$Tests") + @($References) + @((Join-Path $Root 'src\Core.cs'), (Join-Path $Root 'src\Threads.cs'), (Join-Path $Root 'tests\CoreTests.cs')))
     $TestArgs = @($Fake)
     if ($TestDenoInstall) { $TestArgs += '--deno-install' }
     if ($TestFFmpegInstall) { $TestArgs += '--ffmpeg-install' }
