@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.4.3',
+    [string]$Version = '0.4.4',
     [string]$Executable = (Join-Path $PSScriptRoot 'dist\Arkadia Downloader.exe'),
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist\installer')
 )
@@ -36,7 +36,7 @@ try {
     } finally { $g.Dispose(); $banner.Dispose() }
     $dialog = New-Object Drawing.Bitmap 493,312
     $g = [Drawing.Graphics]::FromImage($dialog)
-    $panel = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(14,32,39))
+    $panel = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(16,26,39))
     try {
         $g.Clear([Drawing.Color]::White)
         $g.FillRectangle($panel,0,0,164,312)

@@ -1,6 +1,12 @@
 # Arkadia Downloader
 
-A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.3**.
+A native Windows desktop video downloader by [JT4G](https://jt4g.com). **v0.4.4**.
+
+## Official Arkadia branding
+
+This release uses the approved 28 December 2026 Arkadia crest from the official brand kit. The exact 256 px PNG powers the app and installer artwork; the original seven-frame Windows ICO is embedded in the EXE and MSI for the Start menu, desktop, taskbar and Installed Apps entries. Windows may retain a cached icon briefly after an upgrade. The MSI file itself uses the Windows Installer file-type icon in Explorer.
+
+The checked-in assets are the original brand-kit files, not redrawn artwork. To reimport them from the approved ZIP, run `python scripts/Generate-Icon.py "Arkadia-Official-Brand-Kit.zip"`. The importer verifies both SHA-256 digests.
 
 ## Download for Windows
 
@@ -87,7 +93,7 @@ Run `pwsh -NoProfile -File .\Build.ps1 -Test -TestFFmpegInstall` to verify the r
 
 ## Public release workflow
 
-Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.3:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
+Both the EXE and MSI are built and tested in the Windows workflow, scanned with Microsoft Defender, and checked again after installer testing. A main-branch push with a commit message beginning `Release v0.4.4:` (or a manual workflow dispatch with publish enabled) publishes the verified assets through a separate write-permitted release job. The job creates a draft, checks every upload, then publishes it as the latest public release. It refuses to overwrite existing releases or tags. For the next release, update the assembly, XAML, manifest, installer/script and workflow version together; do not reuse the release version.
 
 ## Release verification
 
