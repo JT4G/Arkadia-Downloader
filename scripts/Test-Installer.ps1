@@ -42,18 +42,48 @@ function Assert-OfficialIcon([string]$Location, [string]$Label) {
     Write-Host "Official crest verified for $Label."
 }
 function Assert-InstalledAppsIcon {
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $paths = @(
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Installer\UserData\$sid\Products\*\InstallProperties"
-    )
-    $entries = @(foreach ($p in $paths) { Get-ItemProperty -Path $p -ErrorAction SilentlyContinue })
-    $entry = @($entries | Where-Object {
-        $_.DisplayName -eq 'Arkadia Downloader' -and $_.DisplayVersion -eq '0.4.4' -and $_.DisplayIcon
-    })
-    if (!$entry.Count) { throw 'Windows Installed Apps registration with DisplayIcon is missing.' }
-    foreach ($item in $entry) { Assert-OfficialIcon $item.DisplayIcon 'Windows Installed Apps' }
+    # ARPPRODUCTICON is the official MSI property for the Add/Remove Programs
+    # icon. The per-user registered product exposes it via ProductInfo even
+    # when the generic uninstall registry key has no DisplayIcon value.
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $null; $view = $null; $record = $null
+    try {
+        $db = $installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($Msi,0))
+        $view = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode'''))
+        $null = $view.GetType().InvokeMember('Execute','InvokeMethod',$null,$view,@())
+        $record = $view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,@())
+        if ($null -eq $record) { throw 'MSI ProductCode missing.' }
+        $code = $record.GetType().InvokeMember('StringData','GetProperty',$null,$record,@(1))
+        $name = $installer.GetType().InvokeMember('ProductInfo','GetProperty',$null,$installer,@($code,'InstalledProductName'))
+        $version = $installer.GetType().InvokeMember('ProductInfo','GetProperty',$null,$installer,@($code,'VersionString'))
+        if ($name -ne 'Arkadia Downloader' -or $version -notmatch '^0\.4\.4(?:\.0)?$') {
+            throw "Unexpected installed registration: $name $version"
+        }
+        $icon = $installer.GetType().InvokeMember('ProductInfo','GetProperty',$null,$installer,@($code,'ProductIcon'))
+        if ([string]::IsNullOrWhiteSpace($icon)) { throw 'Registered MSI product icon is missing.' }
+        Write-Host "Windows Installer registered ProductIcon: $icon"
+        Assert-OfficialIcon $icon 'Windows Installed Apps (registered MSI ProductIcon)'
+        # Where Windows also creates a DisplayIcon for this exact ProductCode,
+        # verify it too. Do not manufacture/alter the OS uninstall registry.
+        foreach ($key in @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code",
+            "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+        )) {
+            $entry = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+            if ($entry -and $entry.DisplayIcon) {
+                Assert-OfficialIcon $entry.DisplayIcon 'Windows Installed Apps (DisplayIcon)'
+            }
+        }
+    }
+    finally {
+        if ($record) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($record) }
+        if ($view) {
+            $null = $view.GetType().InvokeMember('Close','InvokeMethod',$null,$view,@())
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+        }
+        if ($db) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db) }
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
+    }
 }
 $logDir = Join-Path $Root 'dist\test'
 $fixture = Join-Path $installDir 'tools\upgrade-test.txt'
